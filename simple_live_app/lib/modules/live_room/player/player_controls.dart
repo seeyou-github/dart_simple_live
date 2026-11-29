@@ -92,15 +92,38 @@ Widget buildPlayerTopBar(
             ),
           ),
         ),
-        IconButton(
-          onPressed: () {
-            showPlayerSettings(controller);
-          },
+        PopupMenuButton<int>(
           icon: const Icon(
             Icons.more_horiz,
             color: Colors.white,
             size: 24,
           ),
+          onSelected: (value) {
+            switch (value) {
+              case 0:
+                controller.showDanmuShield();
+                break;
+              case 1:
+                controller.showAutoExitSheet();
+                break;
+              case 2:
+                showPlayerSettings(controller);
+                break;
+              case 3:
+                controller.copyUrl();
+                break;
+              case 4:
+                controller.showDebugInfo();
+                break;
+            }
+          },
+          itemBuilder: (context) => const [
+            PopupMenuItem(value: 0, child: Text("关键词屏蔽")),
+            PopupMenuItem(value: 1, child: Text("定时关闭")),
+            PopupMenuItem(value: 2, child: Text("画面尺寸")),
+            PopupMenuItem(value: 3, child: Text("复制链接")),
+            PopupMenuItem(value: 4, child: Text("播放信息")),
+          ],
         ),
       ],
     ),
@@ -564,6 +587,7 @@ Widget buildControls(
 ) {
   GlobalKey volumeButtonkey = GlobalKey();
   var padding = MediaQuery.of(videoState.context).padding;
+  final isMobile = Platform.isAndroid || Platform.isIOS;
   return Stack(
     children: [
       Container(),
@@ -677,15 +701,18 @@ Widget buildControls(
                     color: Colors.white,
                   ),
                 ),
-                Obx(
-                  () => Padding(
-                    padding: const EdgeInsets.only(left: 8.0),
-                    child: Text(
-                      controller.liveDuration.value,
-                      style: const TextStyle(fontSize: 14, color: Colors.white),
+                // 移动端底栏不显示播放时长，改为展示清晰度/线路切换入口
+                if (!isMobile)
+                  Obx(
+                    () => Padding(
+                      padding: const EdgeInsets.only(left: 8.0),
+                      child: Text(
+                        controller.liveDuration.value,
+                        style:
+                            const TextStyle(fontSize: 14, color: Colors.white),
+                      ),
                     ),
                   ),
-                ),
                 const Expanded(child: Center()),
                 Visibility(
                   visible: !Platform.isAndroid && !Platform.isIOS,
@@ -704,7 +731,7 @@ Widget buildControls(
                   ),
                 ),
                 Offstage(
-                  offstage: isPortrait,
+                  offstage: isPortrait && !isMobile,
                   child: TextButton(
                     onPressed: () {
                       controller.showQualitySheet();
@@ -719,7 +746,7 @@ Widget buildControls(
                   ),
                 ),
                 Offstage(
-                  offstage: isPortrait,
+                  offstage: isPortrait && !isMobile,
                   child: TextButton(
                     onPressed: () {
                       controller.showPlayUrlsSheet();
