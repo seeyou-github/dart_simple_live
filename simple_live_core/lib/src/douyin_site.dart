@@ -18,9 +18,14 @@ class DouyinSite implements LiveSite {
   @override
   LiveDanmaku getDanmaku() => DouyinDanmaku();
 
-  /// 使用 QQBrowser User-Agent（参考 DouyinLiveRecorder）
+  /// 浏览器标识统一从这里取值，保证 UA 与请求参数里的 browser_* 一致。
+  static const String kBrowserName = "Edge";
+  static const String kBrowserVersion = "125.0.0.0";
+
   static const String kDefaultUserAgent =
-      "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.5845.97 Safari/537.36 Core/1.116.567.400 QQBrowser/19.7.6764.400";
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/$kBrowserVersion Safari/537.36 "
+      "Edg/$kBrowserVersion";
 
   static const String kDefaultReferer = "https://live.douyin.com";
 
@@ -303,8 +308,8 @@ class DouyinSite implements LiveSite {
         "screen_height": "1080",
         "browser_language": "zh-CN",
         "browser_platform": "Win32",
-        "browser_name": "Edge",
-        "browser_version": "125.0.0.0",
+        "browser_name": kBrowserName,
+        "browser_version": kBrowserVersion,
         "browser_online": "true",
         "count": '15',
         "offset": ((page - 1) * 15).toString(),
@@ -671,8 +676,8 @@ class DouyinSite implements LiveSite {
         "language": "zh-CN",
         "browser_language": "zh-CN",
         "browser_platform": "Win32",
-        "browser_name": "Chrome",
-        "browser_version": "125.0.0.0",
+        "browser_name": kBrowserName,
+        "browser_version": kBrowserVersion,
         "web_rid": webRid,
         "msToken": "",
       },
@@ -840,11 +845,11 @@ class DouyinSite implements LiveSite {
         "screen_height": "1080",
         "browser_language": "zh-CN",
         "browser_platform": "Win32",
-        "browser_name": "Edge",
-        "browser_version": "125.0.0.0",
+        "browser_name": kBrowserName,
+        "browser_version": kBrowserVersion,
         "browser_online": "true",
         "engine_name": "Blink",
-        "engine_version": "125.0.0.0",
+        "engine_version": kBrowserVersion,
         "os_name": "Windows",
         "os_version": "10",
         "cpu_core_num": "12",

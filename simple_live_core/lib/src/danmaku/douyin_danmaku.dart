@@ -74,11 +74,8 @@ class DouyinDanmaku implements LiveDanmaku {
         "screen_height": "1080",
         "browser_language": "zh-CN",
         "browser_platform": "Win32",
-        "browser_name": "Mozilla",
-        "browser_version": DouyinSite.kDefaultUserAgent.replaceAll(
-          "Mozilla/",
-          "",
-        ),
+        "browser_name": DouyinSite.kBrowserName,
+        "browser_version": DouyinSite.kBrowserVersion,
         "browser_online": "true",
         "tz_name": "Asia/Shanghai",
         "identity": "audience",
@@ -97,7 +94,7 @@ class DouyinDanmaku implements LiveDanmaku {
       url: url,
       backupUrl: backupUrl,
       headers: {
-        "User-Agnet": DouyinSite.kDefaultUserAgent,
+        "User-Agent": DouyinSite.kDefaultUserAgent,
         "Cookie": danmakuArgs.cookie,
         "Origin": "https://live.douyin.com",
       },
