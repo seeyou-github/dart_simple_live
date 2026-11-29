@@ -717,15 +717,12 @@ mixin PlayerGestureControlMixin
     }
   }
 
-  void onHover(PointerHoverEvent event, BuildContext context) {
-    final screenHeight = MediaQuery.of(context).size.height;
-    final targetPosition = screenHeight * 0.25; // 计算屏幕顶部25%的位置
-    if (event.position.dy <= targetPosition ||
-        event.position.dy >= targetPosition * 3) {
-      if (!showControlsState.value) {
-        showControls();
-      }
-    }
+  /// 桌面端鼠标在播放器区域（含控件栏区域）移动时显示控制器
+  ///
+  /// 每次移动都重新计时，避免鼠标持续移动时控件栏被自动隐藏；
+  /// PointerHoverEvent 只由鼠标/触控笔触发，不影响移动端手势逻辑。
+  void onHover(PointerHoverEvent event) {
+    showControls();
   }
 
   /// 双击全屏/退出全屏

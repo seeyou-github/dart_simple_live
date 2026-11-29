@@ -160,19 +160,24 @@ Widget playerControls(
   VideoState videoState,
   LiveRoomController controller,
 ) {
-  return Obx(() {
-    if (controller.isFullScreenUI) {
-      return buildFullControls(
+  // 桌面端：鼠标在播放器任意位置移动（包括控件栏本身）都显示控件栏，
+  // 覆盖默认播放、系统全屏、窗口全屏三种模式
+  return MouseRegion(
+    onHover: controller.onHover,
+    child: Obx(() {
+      if (controller.isFullScreenUI) {
+        return buildFullControls(
+          videoState,
+          controller,
+        );
+      }
+      return buildControls(
+        videoState.context.orientation == Orientation.portrait,
         videoState,
         controller,
       );
-    }
-    return buildControls(
-      videoState.context.orientation == Orientation.portrait,
-      videoState,
-      controller,
-    );
-  });
+    }),
+  );
 }
 
 Widget buildFullControls(
@@ -216,9 +221,7 @@ Widget buildFullControls(
             onVerticalDragUpdate: controller.onVerticalDragUpdate,
             onVerticalDragEnd: controller.onVerticalDragEnd,
             child: MouseRegion(
-              onHover: (PointerHoverEvent event) {
-                controller.onHover(event, videoState.context);
-              },
+              onHover: controller.onHover,
               child: Container(
                 width: double.infinity,
                 height: double.infinity,
@@ -588,6 +591,7 @@ Widget buildControls(
           //onLongPress: controller.showDebugInfo,
           child: MouseRegion(
             onEnter: controller.onEnter,
+            onHover: controller.onHover,
             child: Container(
               width: double.infinity,
               height: double.infinity,
