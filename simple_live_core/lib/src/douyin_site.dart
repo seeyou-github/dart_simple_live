@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:dio/dio.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:simple_live_core/src/common/convert_helper.dart';
 import 'package:simple_live_core/src/common/core_error.dart';
@@ -25,10 +26,9 @@ class DouyinSite implements LiveSite {
 
   static const String kDefaultAuthority = "live.douyin.com";
 
-  /// 默认 Cookie - 只需要 ttwid 字段即可获取所有画质（包括蓝光）
-  /// 经过测试验证，LOGIN_STATUS=1 等其他字段都是可选的
-  static const String kDefaultCookie =
-      "ttwid=1%7CB1qls3GdnZhUov9o2NxOMxxYS2ff6OSvEWbv0ytbES4%7C1680522049%7C280d802d6d478e3e78d0c807f7c487e7ffec0ae4e5fdd6a0fe74c3c6af149511";
+  /// 会话级 ttwid：不再使用内置的固定 ttwid，改为每个会话向抖音注册一个。
+  String? _sessionTtwid;
+  Future<String>? _sessionTtwidFuture;
 
   /// 用户设置的 cookie
   String cookie = "";
@@ -56,14 +56,104 @@ class DouyinSite implements LiveSite {
     return null;
   }
 
+  /// 获取本会话使用的 ttwid。
+  /// 用户自定义 ttwid 优先；否则按会话注册，避免所有用户共用一个硬编码值。
+  Future<String> _getSessionTtwid() async {
+    final userTtwid = extractTtwid(cookie.trim());
+    if (userTtwid != null) {
+      return userTtwid;
+    }
+
+    final cached = _sessionTtwid;
+    if (cached != null && cached.isNotEmpty) {
+      return cached;
+    }
+
+    final pending = _sessionTtwidFuture;
+    if (pending != null) {
+      return pending;
+    }
+
+    final future = _registerSessionTtwid();
+    _sessionTtwidFuture = future;
+    try {
+      final ttwid = await future;
+      if (ttwid.isNotEmpty) {
+        _sessionTtwid = ttwid;
+      }
+      return ttwid;
+    } finally {
+      _sessionTtwidFuture = null;
+    }
+  }
+
+  /// 向抖音注册一个新的 ttwid。失败时退回到首页 HEAD 请求下发的 ttwid。
+  Future<String> _registerSessionTtwid() async {
+    try {
+      final response = await HttpClient.instance.dio.post(
+        "https://ttwid.bytedance.com/ttwid/union/register/",
+        data: {
+          "region": "cn",
+          "aid": 6383,
+          "needFid": false,
+          "service": "live.douyin.com",
+          "migrate_info": {"tier": "", "from_model": "pc"},
+        },
+        options: Options(
+          contentType: Headers.jsonContentType,
+          headers: {"User-Agent": kDefaultUserAgent},
+        ),
+      );
+      final ttwid = _ttwidFromSetCookie(response.headers["set-cookie"]);
+      if (ttwid != null) {
+        return ttwid;
+      }
+    } catch (e) {
+      CoreLog.error(e);
+    }
+
+    try {
+      final response = await HttpClient.instance.head(
+        kDefaultReferer,
+        header: {"User-Agent": kDefaultUserAgent},
+      );
+      final ttwid = _ttwidFromSetCookie(response.headers["set-cookie"]);
+      if (ttwid != null) {
+        return ttwid;
+      }
+    } catch (e) {
+      CoreLog.error(e);
+    }
+
+    _logDebug("未能注册 ttwid，本次请求将不带 Cookie");
+    return "";
+  }
+
+  static String? _ttwidFromSetCookie(Object? values) {
+    if (values is Iterable) {
+      for (final item in values) {
+        final ttwid = extractTtwid(item.toString());
+        if (ttwid != null) {
+          return ttwid;
+        }
+      }
+      return null;
+    }
+    if (values != null) {
+      return extractTtwid(values.toString());
+    }
+    return null;
+  }
+
   /// 分类/直播/播放接口只带最小 ttwid；搜索等需要登录态的接口用完整 Cookie。
   Future<Map<String, dynamic>> getRequestHeaders({
     bool includeFullCookie = false,
   }) async {
     final savedCookie = cookie.trim();
+    final sessionTtwid = await _getSessionTtwid();
     final cookieValue = includeFullCookie
-        ? (savedCookie.isNotEmpty ? savedCookie : kDefaultCookie)
-        : (extractTtwid(savedCookie) ?? extractTtwid(kDefaultCookie) ?? kDefaultCookie);
+        ? (savedCookie.isNotEmpty ? savedCookie : sessionTtwid)
+        : sessionTtwid;
     // 每次返回新的 header，避免外部修改后污染后续请求。
     return {
       "Authority": kDefaultAuthority,
