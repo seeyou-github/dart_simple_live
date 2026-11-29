@@ -79,16 +79,6 @@ Widget buildPlayerTopBar(
             size: 24,
           ),
         ),
-        IconButton(
-          onPressed: () {
-            showFollowUser(controller);
-          },
-          icon: const Icon(
-            Remix.play_list_2_line,
-            color: Colors.white,
-            size: 24,
-          ),
-        ),
         Visibility(
           visible: Platform.isAndroid,
           child: IconButton(
