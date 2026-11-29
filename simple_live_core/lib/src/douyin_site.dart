@@ -252,31 +252,29 @@ class DouyinSite implements LiveSite {
 
   @override
   Future<LiveCategoryResult> getRecommendRooms({int page = 1}) async {
-    String serverUrl =
-        "https://live.douyin.com/webcast/web/partition/detail/room/v2/";
-    var uri = Uri.parse(serverUrl).replace(
+    // 对应网页版「更多直播 - 全部」的接口。
+    // 这是一个推荐流：每次请求都会返回一批新的直播间，没有传统意义上的分页，
+    // 所以 page 参数在这里不使用，hasMore 恒为 true（与网页版前端一致）。
+    // 分类浏览仍由 getCategores()/getCategoryRooms() 提供，不依赖这里的接口。
+    var uri = Uri.parse("https://live.douyin.com/webcast/feed/").replace(
       scheme: "https",
       port: 443,
       queryParameters: {
         "aid": '6383',
+        "device_platform": "web",
+        "channel": "channel_pc_web",
+        "request_tag_from": "web",
+        "need_map": '1',
         "app_name": "douyin_web",
         "live_id": '1',
-        "device_platform": "web",
-        "language": "zh-CN",
-        "enter_from": "link_share",
-        "cookie_enabled": "true",
-        "screen_width": "1980",
-        "screen_height": "1080",
-        "browser_language": "zh-CN",
-        "browser_platform": "Win32",
-        "browser_name": "Edge",
-        "browser_version": "125.0.0.0",
-        "browser_online": "true",
-        "count": '15',
-        "offset": ((page - 1) * 15).toString(),
-        "partition": '720',
-        "partition_type": '1',
-        "req_from": '2',
+        "liveid": '1',
+        "is_draw": '1',
+        "inner_from_drawer": '0',
+        "custom_count": '8',
+        "action": "load_more",
+        "action_type": "loadmore",
+        "enter_source": "web_homepage_hot_web_live_card",
+        "source_key": "web_homepage_hot_web_live_card",
       },
     );
     var requestUrl = DouyinSign.getAbogusUrl(uri.toString(), kDefaultUserAgent);
@@ -286,24 +284,39 @@ class DouyinSite implements LiveSite {
       header: await getRequestHeaders(),
     );
 
-    final roomData = _resolveCategoryRoomData(result);
-    var hasMore = roomData.length >= 15;
-    var items = <LiveRoomItem>[];
-    for (var item in roomData) {
-      var roomItem = LiveRoomItem(
-        roomId: item["web_rid"],
-        title: item["room"]["title"].toString(),
-        cover: item["room"]["cover"]["url_list"][0].toString(),
-        userName: item["room"]["owner"]["nickname"].toString(),
-        online:
-            int.tryParse(
-              item["room"]["room_view_stats"]["display_value"].toString(),
-            ) ??
-            0,
-      );
-      items.add(roomItem);
+    var feedData = result is Map ? result["data"] : null;
+    if (feedData is! List) {
+      throw CoreError("抖音推荐流接口返回异常");
     }
-    return LiveCategoryResult(hasMore: hasMore, items: items);
+    var items = <LiveRoomItem>[];
+    for (var entry in feedData) {
+      var room = entry is Map ? entry["data"] : null;
+      if (room is! Map) {
+        continue;
+      }
+      var owner = room["owner"];
+      if (owner is! Map) {
+        continue;
+      }
+      var coverUrls = room["cover"]?["url_list"];
+      items.add(
+        LiveRoomItem(
+          // feed 条目外层的 rid 是推荐流自身的 id，房间号在 owner.web_rid。
+          roomId: owner["web_rid"].toString(),
+          title: room["title"].toString(),
+          cover: coverUrls is List && coverUrls.isNotEmpty
+              ? coverUrls.first.toString()
+              : "",
+          userName: owner["nickname"].toString(),
+          online:
+              int.tryParse(
+                room["room_view_stats"]?["display_value"]?.toString() ?? "",
+              ) ??
+              0,
+        ),
+      );
+    }
+    return LiveCategoryResult(hasMore: true, items: items);
   }
 
   @override
