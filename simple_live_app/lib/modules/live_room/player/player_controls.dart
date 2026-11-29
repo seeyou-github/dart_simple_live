@@ -1,6 +1,5 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:canvas_danmaku/canvas_danmaku.dart';
@@ -25,6 +24,97 @@ void _exitPlayerWindowMode(LiveRoomController controller) {
   } else {
     controller.exitFull();
   }
+}
+
+/// 播放器顶部控制栏：全屏 / 窗口全屏 / 非全屏共用
+Widget buildPlayerTopBar(
+  LiveRoomController controller,
+  EdgeInsets padding, {
+  required VoidCallback onBack,
+}) {
+  return Container(
+    height: 48 + padding.top,
+    padding: EdgeInsets.only(
+      left: padding.left + 12,
+      right: padding.right + 12,
+      top: padding.top,
+    ),
+    decoration: const BoxDecoration(
+      gradient: LinearGradient(
+        begin: Alignment.bottomCenter,
+        end: Alignment.topCenter,
+        colors: [
+          Colors.transparent,
+          Colors.black87,
+        ],
+      ),
+    ),
+    child: Row(
+      children: [
+        IconButton(
+          onPressed: onBack,
+          icon: const Icon(
+            Icons.arrow_back,
+            color: Colors.white,
+            size: 24,
+          ),
+        ),
+        AppStyle.hGap12,
+        Expanded(
+          child: Text(
+            "${controller.detail.value?.title} - ${controller.detail.value?.userName}",
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(color: Colors.white, fontSize: 16),
+          ),
+        ),
+        AppStyle.hGap12,
+        IconButton(
+          onPressed: () {
+            controller.saveScreenshot();
+          },
+          icon: const Icon(
+            Icons.camera_alt_outlined,
+            color: Colors.white,
+            size: 24,
+          ),
+        ),
+        IconButton(
+          onPressed: () {
+            showFollowUser(controller);
+          },
+          icon: const Icon(
+            Remix.play_list_2_line,
+            color: Colors.white,
+            size: 24,
+          ),
+        ),
+        Visibility(
+          visible: Platform.isAndroid,
+          child: IconButton(
+            onPressed: () {
+              controller.enablePIP();
+            },
+            icon: const Icon(
+              Icons.picture_in_picture,
+              color: Colors.white,
+              size: 24,
+            ),
+          ),
+        ),
+        IconButton(
+          onPressed: () {
+            showPlayerSettings(controller);
+          },
+          icon: const Icon(
+            Icons.more_horiz,
+            color: Colors.white,
+            size: 24,
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
 /// 音频模式下的画面占位
@@ -251,88 +341,10 @@ Widget buildFullControls(
                 ? 0
                 : -(48 + padding.top),
             duration: const Duration(milliseconds: 200),
-            child: Container(
-              height: 48 + padding.top,
-              padding: EdgeInsets.only(
-                left: padding.left + 12,
-                right: padding.right + 12,
-                top: padding.top,
-              ),
-              decoration: const BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.bottomCenter,
-                  end: Alignment.topCenter,
-                  colors: [
-                    Colors.transparent,
-                    Colors.black87,
-                  ],
-                ),
-              ),
-              child: Row(
-                children: [
-                  IconButton(
-                    onPressed: () => _exitPlayerWindowMode(controller),
-                    icon: const Icon(
-                      Icons.arrow_back,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                  ),
-                  AppStyle.hGap12,
-                  Expanded(
-                    child: Text(
-                      "${controller.detail.value?.title} - ${controller.detail.value?.userName}",
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(color: Colors.white, fontSize: 16),
-                    ),
-                  ),
-                  AppStyle.hGap12,
-                  IconButton(
-                    onPressed: () {
-                      controller.saveScreenshot();
-                    },
-                    icon: const Icon(
-                      Icons.camera_alt_outlined,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () {
-                      showFollowUser(controller);
-                    },
-                    icon: const Icon(
-                      Remix.play_list_2_line,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                  ),
-                  Visibility(
-                    visible: Platform.isAndroid,
-                    child: IconButton(
-                      onPressed: () {
-                        controller.enablePIP();
-                      },
-                      icon: const Icon(
-                        Icons.picture_in_picture,
-                        color: Colors.white,
-                        size: 24,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    onPressed: () {
-                      showPlayerSettings(controller);
-                    },
-                    icon: const Icon(
-                      Icons.more_horiz,
-                      color: Colors.white,
-                      size: 24,
-                    ),
-                  ),
-                ],
-              ),
+            child: buildPlayerTopBar(
+              controller,
+              padding,
+              onBack: () => _exitPlayerWindowMode(controller),
             ),
           ),
         ),
@@ -561,6 +573,7 @@ Widget buildControls(
   LiveRoomController controller,
 ) {
   GlobalKey volumeButtonkey = GlobalKey();
+  var padding = MediaQuery.of(videoState.context).padding;
   return Stack(
     children: [
       Container(),
@@ -597,6 +610,20 @@ Widget buildControls(
               height: double.infinity,
               color: Colors.transparent,
             ),
+          ),
+        ),
+      ),
+      // 顶部控制栏（非全屏）：与全屏/窗口全屏共用同一套栏
+      Obx(
+        () => AnimatedPositioned(
+          left: 0,
+          right: 0,
+          top: controller.showControlsState.value ? 0 : -(48 + padding.top),
+          duration: const Duration(milliseconds: 200),
+          child: buildPlayerTopBar(
+            controller,
+            padding,
+            onBack: () => Get.back(),
           ),
         ),
       ),
