@@ -389,7 +389,10 @@ class LiveRoomPage extends GetView<LiveRoomController> {
                         AppStyle.edgeInsetsA4.copyWith(left: 12, right: 12),
                     child: Text.rich(
                       TextSpan(
-                        text: "${message.userName}：",
+                        text: AppSettingsController
+                                .instance.chatShowUserName.value
+                            ? "${message.userName}："
+                            : "",
                         style: TextStyle(
                           color: Colors.grey,
                           fontSize:
@@ -413,7 +416,9 @@ class LiveRoomPage extends GetView<LiveRoomController> {
             )
           : Text.rich(
               TextSpan(
-                text: "${message.userName}：",
+                text: AppSettingsController.instance.chatShowUserName.value
+                    ? "${message.userName}："
+                    : "",
                 style: TextStyle(
                   color: Colors.grey,
                   fontSize: AppSettingsController.instance.chatTextSize.value,

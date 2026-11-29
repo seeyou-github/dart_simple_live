@@ -1,7 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:get/get.dart';
 import 'package:simple_live_app/app/app_style.dart';
+import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/widgets/net_image.dart';
 import 'package:simple_live_core/simple_live_core.dart';
@@ -78,10 +80,16 @@ class _SuperChatCardState extends State<SuperChatCard> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        Text(
-                          widget.message.userName,
-                          style: const TextStyle(
-                            color: AppColors.black333,
+                        Obx(
+                          () => Visibility(
+                            visible: AppSettingsController
+                                .instance.chatShowUserName.value,
+                            child: Text(
+                              widget.message.userName,
+                              style: const TextStyle(
+                                color: AppColors.black333,
+                              ),
+                            ),
                           ),
                         ),
                         Text(

@@ -66,6 +66,10 @@ class AppSettingsController extends GetxController {
       LocalStorageService.kChatBubbleStyle,
       false,
     );
+    chatShowUserName.value = LocalStorageService.instance.getValue(
+      LocalStorageService.kChatShowUserName,
+      false,
+    );
 
     qualityLevel.value = LocalStorageService.instance
         .getValue(LocalStorageService.kQualityLevel, 1);
@@ -161,7 +165,7 @@ class AppSettingsController extends GetxController {
         .getValue(LocalStorageService.kUpdateFollowDuration, 10);
 
     updateFollowThreadCount.value = LocalStorageService.instance
-        .getValue(LocalStorageService.kUpdateFollowThreadCount, 0);  // 默认 0 = 自动
+        .getValue(LocalStorageService.kUpdateFollowThreadCount, 0); // 默认 0 = 自动
 
     initSiteSort();
     initHomeSort();
@@ -277,6 +281,14 @@ class AppSettingsController extends GetxController {
     chatBubbleStyle.value = e;
     LocalStorageService.instance
         .setValue(LocalStorageService.kChatBubbleStyle, e);
+  }
+
+  /// 聊天区是否显示用户名（默认关闭）
+  var chatShowUserName = false.obs;
+  void setChatShowUserName(bool e) {
+    chatShowUserName.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kChatShowUserName, e);
   }
 
   var danmuSize = 16.0.obs;

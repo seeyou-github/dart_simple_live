@@ -234,6 +234,16 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                     },
                   ),
                 ),
+                AppStyle.divider,
+                Obx(
+                  () => SettingsSwitch(
+                    title: "显示用户名",
+                    value: controller.chatShowUserName.value,
+                    onChanged: (e) {
+                      controller.setChatShowUserName(e);
+                    },
+                  ),
+                ),
               ],
             ),
           ),
