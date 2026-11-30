@@ -257,6 +257,37 @@ bool exitWindowFullScreenIfActive() {
   return false;
 }
 
+/// 桌面端：若处于系统全屏则退出，返回是否已处理。
+///
+/// 必须优先走 playerController.exitFull()：直接调用
+/// windowManager.setFullScreen(false) 只改了窗口、不改 fullScreenState，
+/// 界面会一直停在全屏布局，之后双击全屏也会因为状态失配而变成「再次进入全屏」。
+Future<bool> exitAppFullScreenIfActive() async {
+  if (Platform.isAndroid || Platform.isIOS) {
+    return false;
+  }
+  if (Get.isRegistered<LiveRoomController>()) {
+    final controller = Get.find<LiveRoomController>();
+    if (controller.fullScreenState.value) {
+      controller.exitFull();
+      return true;
+    }
+  }
+  try {
+    if (await windowManager.isFullScreen()) {
+      await windowManager.setFullScreen(false);
+      // 兜底对齐 UI 状态（例如其它页面进入过全屏）
+      if (Get.isRegistered<LiveRoomController>()) {
+        await Get.find<LiveRoomController>().syncFullScreenStateFromWindow();
+      }
+      return true;
+    }
+  } catch (e) {
+    Log.logPrint(e);
+  }
+  return false;
+}
+
 Future initWindow() async {
   if (!(Platform.isMacOS || Platform.isWindows || Platform.isLinux)) {
     return;
@@ -709,11 +740,8 @@ class MyApp extends StatelessWidget {
                                   return;
                                 }
                                 //如果处于全屏状态，退出全屏
-                                if (!Platform.isAndroid && !Platform.isIOS) {
-                                  if (await windowManager.isFullScreen()) {
-                                    await windowManager.setFullScreen(false);
-                                    return;
-                                  }
+                                if (await exitAppFullScreenIfActive()) {
+                                  return;
                                 }
                                 Get.back();
                               };
@@ -729,12 +757,9 @@ class MyApp extends StatelessWidget {
                               return;
                             }
                             // ESC退出全屏
-                            // 如果处于全屏状态，退出全屏
-                            if (!Platform.isAndroid && !Platform.isIOS) {
-                              if (await windowManager.isFullScreen()) {
-                                await windowManager.setFullScreen(false);
-                                return;
-                              }
+                            // 如果处于全屏状态，退出全屏（同时对齐 UI 状态）
+                            if (await exitAppFullScreenIfActive()) {
+                              return;
                             }
                           }
                         },

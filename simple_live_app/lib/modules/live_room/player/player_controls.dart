@@ -199,7 +199,15 @@ Widget buildAudioModeBackdrop(LiveRoomController controller) {
   return Positioned.fill(
     child: Obx(
       () {
-        var frame = controller.frozenFrame.value;
+        // 只有「音频模式中」和「退出音频模式后的短暂过渡期」才允许绘制静帧。
+        // 其余时间出现静帧都是脏数据（会把实时画面整块盖住，表现为白/静态层），
+        // 单独记一次日志方便定位。
+        var frame = controller.frozenFrameVisible
+            ? controller.frozenFrame.value
+            : null;
+        if (frame == null && controller.frozenFrame.value != null) {
+          controller.noteStaleFramePainted();
+        }
         if (frame != null) {
           // 跟随「画面缩放」设置，避免静帧与正常画面尺寸不一致
           var scaleMode = AppSettingsController.instance.scaleMode.value;
@@ -318,6 +326,68 @@ Widget buildAudioModeButton(LiveRoomController controller) {
   );
 }
 
+/// 仅负责「拖动窗口移动」的容器（替代 window_manager 的 DragToMoveArea）
+///
+/// DragToMoveArea 内部自带 onDoubleTap（最大化 / 还原），它和外层
+/// GestureDetector 的 double tap 识别器会同时命中同一个双击：
+/// 双击先按「退出全屏」处理，紧接着又被「最大化」覆盖，
+/// 表现为「双击无法退出全屏、只有任务栏闪一下」。
+/// 这里只保留拖动能力，双击统一交给播放器自己的 GestureDetector。
+class _DragOnlyArea extends StatelessWidget {
+  const _DragOnlyArea({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onPanStart: (_) {
+        windowManager.startDragging();
+      },
+      child: child,
+    );
+  }
+}
+
+/// 播放器排障 HUD：仅在开启「设置 - 其他 - 日志记录」时显示
+///
+/// 全屏白层 / 双击失效这类问题必须先确认「当时的真实状态」：
+/// F=系统全屏 W=窗口全屏 A=音频模式 V=视频轨道 S=静帧大小 M=手动音频模式。
+Widget buildPlayerDebugHud(LiveRoomController controller) {
+  return Obx(() {
+    if (!AppSettingsController.instance.logEnable.value) {
+      return const SizedBox.shrink();
+    }
+    final text = 'F${controller.fullScreenState.value ? 1 : 0}'
+        ' W${controller.windowFullScreenState.value ? 1 : 0}'
+        ' A${controller.audioMode.value ? 1 : 0}'
+        ' V${controller.videoTrackEnabledState ? 1 : 0}'
+        ' S${(controller.frozenFrame.value?.length ?? 0) ~/ 1024}K'
+        ' ${controller.audioModeManual ? "M" : "-"}';
+    return Positioned(
+      left: 8,
+      top: 8,
+      child: IgnorePointer(
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          decoration: BoxDecoration(
+            color: Colors.red.withAlpha(160),
+            borderRadius: BorderRadius.circular(4),
+          ),
+          child: Text(
+            text,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 11,
+            ),
+          ),
+        ),
+      ),
+    );
+  });
+}
+
 Widget playerControls(
   VideoState videoState,
   LiveRoomController controller,
@@ -357,7 +427,7 @@ Widget buildFullControls(
   var padding = MediaQuery.of(videoState.context).padding;
   final isMobile = Platform.isAndroid || Platform.isIOS;
   GlobalKey volumeButtonkey = GlobalKey();
-  return DragToMoveArea(
+  return _DragOnlyArea(
     child: Stack(
       children: [
         Container(),
@@ -657,6 +727,8 @@ Widget buildFullControls(
             ),
           ),
         ),
+        // 排障 HUD（仅开启日志记录时显示）
+        buildPlayerDebugHud(controller),
       ],
     ),
   );
@@ -929,6 +1001,8 @@ Widget buildControls(
           ),
         ),
       ),
+      // 排障 HUD（仅开启日志记录时显示）
+      buildPlayerDebugHud(controller),
     ],
   );
 }

@@ -1463,6 +1463,7 @@ ${error?.stackTrace}''');
   /// 桌面端：最小化
   @override
   void onWindowMinimize() {
+    pLog("onWindowMinimize", playerStateSnapshot);
     isBackground = true;
     applyRoomActivityState();
     scheduleAutoAudioMode();
@@ -1471,12 +1472,14 @@ ${error?.stackTrace}''');
   /// 桌面端：从最小化还原
   @override
   void onWindowRestore() {
+    pLog("onWindowRestore", playerStateSnapshot);
     _confirmWindowForeground();
   }
 
   /// 桌面端：窗口失去焦点
   @override
   void onWindowBlur() {
+    pLog("onWindowBlur", playerStateSnapshot);
     isBackground = true;
     applyRoomActivityState();
     scheduleAutoAudioMode();
@@ -1485,6 +1488,7 @@ ${error?.stackTrace}''');
   /// 桌面端：窗口重新获得焦点
   @override
   void onWindowFocus() {
+    pLog("onWindowFocus", playerStateSnapshot);
     _confirmWindowForeground();
   }
 

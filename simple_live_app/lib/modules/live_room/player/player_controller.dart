@@ -4,6 +4,7 @@ import 'package:auto_orientation_v2/auto_orientation_v2.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:floating/floating.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -141,12 +142,60 @@ mixin PlayerStateMixin on PlayerMixin {
   /// 视频轨道刚恢复解码时还没有新帧，立刻撤掉静帧会闪一下黑屏
   Timer? _frozenFrameTimer;
 
+  /// 静帧允许显示的截止时间：退出音频模式后短时间内仍保留静帧遮住黑屏，
+  /// 超过该时间（或看门狗触发）一律不再绘制，避免脏帧永久盖住实时画面
+  DateTime? _frozenFrameHoldUntil;
+
+  /// 静帧是否应该绘制到界面上
+  bool get frozenFrameVisible =>
+      frozenFrame.value != null &&
+      (audioMode.value ||
+          (_frozenFrameHoldUntil?.isAfter(DateTime.now()) ?? false));
+
   /// 抓帧重入保护（后台监控可能重复触发进入音频模式）
   bool _capturingFrozenFrame = false;
+
+  /// 非音频模式下仍在绘制静帧的日志限流计数（白层问题排查用）
+  int _staleFrameLogCount = 0;
+
+  /// 播放器排障日志：统一 `[P]` 前缀，方便在日志文件里过滤
+  ///
+  /// 仅在「设置 - 其他 - 日志记录」开启（或 debug 构建）时写文件，
+  /// 避免正式包产生大量无意义日志。
+  void pLog(String action, [String? detail]) {
+    if (kReleaseMode && !AppSettingsController.instance.logEnable.value) {
+      return;
+    }
+    Log.d("[P] $action${detail == null ? '' : ' | $detail'}");
+  }
+
+  /// 非音频模式下仍在绘制静帧：说明静帧没有被释放（白层嫌疑），限流记日志
+  void noteStaleFramePainted() {
+    if (_staleFrameLogCount >= 3) {
+      return;
+    }
+    _staleFrameLogCount++;
+    // 该方法在 build 期间被调用，日志会写入 RxList，必须延后到当帧结束再记录
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      pLog("静帧在非音频模式下仍被绘制(白层嫌疑)");
+    });
+  }
 
   /// 是否应显示全屏播放器 UI（系统全屏 或 窗口全屏）
   bool get isFullScreenUI =>
       fullScreenState.value || windowFullScreenState.value;
+
+  /// 视频解码轨道是否开启（音频模式下 mpv 会被设为 vid=no）
+  bool videoTrackEnabledState = true;
+
+  /// 播放器状态快照（排障日志用）
+  String get playerStateSnapshot =>
+      'full=${fullScreenState.value} win=${windowFullScreenState.value} '
+      'small=${smallWindowState.value} '
+      'audio=${audioMode.value}${audioModeManual ? "(manual)" : ""} '
+      'vid=${videoTrackEnabledState ? "on" : "off"} '
+      'frame=${frozenFrame.value?.length ?? 0}B '
+      'controls=${showControlsState.value} lock=${lockControlsState.value}';
 
   /// 切换窗口全屏（视频铺满窗口，不改变系统窗口状态）
   void toggleWindowFullScreen() {
@@ -165,14 +214,18 @@ mixin PlayerStateMixin on PlayerMixin {
     if (Platform.isAndroid || Platform.isIOS || smallWindowState.value) {
       return;
     }
+    pLog("enterWindowFullScreen", "before[$playerStateSnapshot]");
     fullScreenState.value = false;
     windowFullScreenState.value = true;
     showControls();
+    pLog("enterWindowFullScreen(完成)", playerStateSnapshot);
   }
 
   /// 退出窗口全屏
   void exitWindowFullScreen() {
+    pLog("exitWindowFullScreen", "before[$playerStateSnapshot]");
     windowFullScreenState.value = false;
+    pLog("exitWindowFullScreen(完成)", playerStateSnapshot);
   }
 
   /// 显示手势Tip
@@ -381,6 +434,20 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     if (AppSettingsController.instance.autoFullScreen.value) {
       enterFullScreen();
     }
+
+    // 排障上下文：白层 / 花屏类问题与视频输出驱动、硬解、缩放模式强相关
+    var settings = AppSettingsController.instance;
+    pLog(
+      "initSystem(播放器环境)",
+      "vo=${settings.videoOutputDriver.value} "
+          "hwdec=${settings.videoHardwareDecoder.value} "
+          "ao=${settings.audioOutputDriver.value} "
+          "customOutput=${settings.customPlayerOutput.value} "
+          "hardwareDecode=${settings.hardwareDecode.value} "
+          "compat=${settings.playerCompatMode.value} "
+          "scaleMode=${settings.scaleMode.value} "
+          "autoFullScreen=${settings.autoFullScreen.value}",
+    );
   }
 
   /// 释放一些系统状态
@@ -409,6 +476,21 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
   ({String id, String title, String artist, String avatar})?
       get audioNotificationInfo => null;
 
+  /// 音频模式切换中标记
+  ///
+  /// 最小化 / 失焦会同时触发生命周期回调、窗口监听和每秒后台监控，
+  /// 短时间内可能并发调用 enterAudioMode：若第二次调用在第一次「抓帧」还没
+  /// 结束时就把视频轨道关掉（vid=no），抓出来的就是一张白帧/空帧，
+  /// 而且会在音频模式期间一直盖在画面上。这里用标记把切换串起来。
+  bool _audioTransitioning = false;
+
+  /// 静帧看门狗：非音频模式下静帧最多存在 2 秒
+  ///
+  /// 定时释放依赖 `!audioMode` 判断，一旦有任何竞态把定时器取消掉，
+  /// 静帧就再也不会有代码去清理（表现为实时画面上永久盖着一层白/静帧）。
+  /// 看门狗不参与业务判断，只做兜底强制释放。
+  Timer? _frozenFrameWatchdog;
+
   /// 进入音频模式：关闭视频解码、停止弹幕刷新，移动端显示常驻通知
   ///
   /// [manual] 为用户手动开启：回到前台 / 窗口重新获得焦点时不会自动退出。
@@ -425,24 +507,36 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       return;
     }
     audioModeManual = audioModeManual || manual;
-    if (audioMode.value) {
+    if (audioMode.value || _audioTransitioning) {
+      pLog(
+        "enterAudioMode(跳过)",
+        "audio=${audioMode.value} transitioning=$_audioTransitioning",
+      );
       return;
     }
-    // 抓帧必须在关闭视频解码之前：之后再截就只有黑屏了（仅桌面端）
-    _frozenFrameTimer?.cancel();
-    _frozenFrameTimer = null;
-    await captureFrozenFrame();
-    audioMode.value = true;
-    hideFloatingChat();
-    danmakuController?.clear();
-    // 只听声音，屏幕不需要常亮（失败不影响音频模式生效）
+    _audioTransitioning = true;
+    pLog("enterAudioMode(开始)", "manual=$manual $playerStateSnapshot");
     try {
-      await WakelockPlus.disable();
-    } catch (e) {
-      Log.logPrint(e);
+      // 抓帧必须在关闭视频解码之前：之后再截就只有黑屏了（仅桌面端）
+      _frozenFrameTimer?.cancel();
+      _frozenFrameTimer = null;
+      await captureFrozenFrame();
+      audioMode.value = true;
+      _frozenFrameHoldUntil = null;
+      hideFloatingChat();
+      danmakuController?.clear();
+      // 只听声音，屏幕不需要常亮（失败不影响音频模式生效）
+      try {
+        await WakelockPlus.disable();
+      } catch (e) {
+        Log.logPrint(e);
+      }
+      await setVideoTrackEnabled(false);
+      await startAudioNotification();
+      pLog("enterAudioMode(完成)", playerStateSnapshot);
+    } finally {
+      _audioTransitioning = false;
     }
-    await setVideoTrackEnabled(false);
-    await startAudioNotification();
   }
 
   /// 退出音频模式：恢复视频解码
@@ -451,9 +545,11 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       audioModeManual = false;
     }
     if (!audioMode.value) {
+      pLog("exitAudioMode(跳过:不在音频模式)");
       await stopAudioNotification();
       return;
     }
+    pLog("exitAudioMode(开始)", "manual=$manual $playerStateSnapshot");
     audioMode.value = false;
     audioModeManual = false;
     await setVideoTrackEnabled(true);
@@ -463,7 +559,15 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     await stopAudioNotification();
     // 视频重新解码需要一点时间出新帧：先保留静帧，稍后再释放，
     // 避免恢复瞬间闪一下黑屏
+    if (frozenFrame.value != null) {
+      _frozenFrameHoldUntil =
+          DateTime.now().add(const Duration(milliseconds: 1200));
+    }
     _releaseFrozenFrame();
+    // 退出后再挂一次看门狗：即便延迟释放的定时器被后续的进入/退出取消，
+    // 静帧也不会在非音频模式下无限期留在画面上
+    _armFrozenFrameWatchdog();
+    pLog("exitAudioMode(完成)", playerStateSnapshot);
   }
 
   /// 抓取当前画面作为音频模式的静帧（仅桌面端，失败静默）
@@ -472,26 +576,74 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
   /// 不能因此卡住「进入音频模式」。
   Future<void> captureFrozenFrame() async {
     if (Platform.isAndroid || Platform.isIOS || _capturingFrozenFrame) {
+      pLog("captureFrozenFrame(跳过)", "capturing=$_capturingFrozenFrame");
       return;
     }
     _capturingFrozenFrame = true;
+    final watch = Stopwatch()..start();
     try {
       var bytes = await player
           .screenshot(format: 'image/jpeg')
           .timeout(const Duration(seconds: 1));
       if (bytes != null && bytes.isNotEmpty) {
+        // 抓帧期间视频轨道若已被关闭（并发进入的第二次调用会立刻 vid=no），
+        // 这张图不可信，直接丢弃，绝不能让它盖在实时画面上。
+        if (!videoTrackEnabledState) {
+          pLog(
+            "captureFrozenFrame(丢弃:抓帧时视频轨道已关闭)",
+            "ms=${watch.elapsedMilliseconds} bytes=${bytes.length}",
+          );
+          return;
+        }
         frozenFrame.value = bytes;
+        _armFrozenFrameWatchdog();
+        _dumpFrozenFrame(bytes);
+        pLog(
+          "captureFrozenFrame(完成)",
+          "ms=${watch.elapsedMilliseconds} bytes=${bytes.length} "
+              "audio=${audioMode.value}",
+        );
         // 抓帧期间若已退出音频模式（例如窗口状态切换导致快速进出音频模式），
         // 此时没有人再释放静帧，会一直盖在视频上，必须在这里补一次释放。
         if (!audioMode.value) {
           _releaseFrozenFrame();
         }
+      } else {
+        pLog("captureFrozenFrame(空)", "ms=${watch.elapsedMilliseconds}");
       }
     } catch (e) {
       // 未出帧 / 已关闭 / 超时：保持黑屏兜底即可
-      Log.logPrint(e);
+      pLog("captureFrozenFrame(失败)", "ms=${watch.elapsedMilliseconds} $e");
     } finally {
       _capturingFrozenFrame = false;
+    }
+  }
+
+  /// 静帧落盘次数（开启日志记录时才落盘，最多保留几张，避免占空间）
+  int _frozenFrameDumpCount = 0;
+
+  /// 开启「日志记录」时把抓到的静帧存到 log 目录
+  ///
+  /// 排查「全屏白色层」时最直接的证据：如果这张 jpg 本身是白的，
+  /// 问题就出在抓帧（mpv 输出不可用）；如果是正常画面，白层另有来源。
+  Future<void> _dumpFrozenFrame(Uint8List bytes) async {
+    if (!AppSettingsController.instance.logEnable.value) {
+      return;
+    }
+    if (_frozenFrameDumpCount >= 5) {
+      return;
+    }
+    _frozenFrameDumpCount++;
+    try {
+      var dir = await AppDirs.appDataSubdirectory('log');
+      var file = File(
+        '${dir.path}${Platform.pathSeparator}'
+        'frozen_${DateTime.now().millisecondsSinceEpoch}.jpg',
+      );
+      await file.writeAsBytes(bytes);
+      pLog("静帧已保存", file.path);
+    } catch (e) {
+      Log.logPrint(e);
     }
   }
 
@@ -503,7 +655,27 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     _frozenFrameTimer = Timer(const Duration(milliseconds: 800), () {
       _frozenFrameTimer = null;
       if (!audioMode.value) {
+        if (frozenFrame.value != null) {
+          pLog("静帧释放(定时)");
+        }
         frozenFrame.value = null;
+        _frozenFrameHoldUntil = null;
+      } else {
+        // 仍在音频模式：这一次不能清，看门狗 / 下一次退出会兜底
+        pLog("静帧释放(跳过:仍在音频模式)");
+      }
+    });
+  }
+
+  /// 静帧看门狗：非音频模式下强制释放静帧
+  void _armFrozenFrameWatchdog() {
+    _frozenFrameWatchdog?.cancel();
+    _frozenFrameWatchdog = Timer(const Duration(seconds: 2), () {
+      _frozenFrameWatchdog = null;
+      if (!audioMode.value && frozenFrame.value != null) {
+        pLog("静帧看门狗(强制释放)", playerStateSnapshot);
+        frozenFrame.value = null;
+        _frozenFrameHoldUntil = null;
       }
     });
   }
@@ -521,10 +693,12 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
 
   /// 开关视频解码轨道：关闭后不再解码、不再产生画面，CPU / GPU 占用大幅下降
   Future<void> setVideoTrackEnabled(bool enabled) async {
+    videoTrackEnabledState = enabled;
     try {
       if (player.platform is NativePlayer) {
         await (player.platform as NativePlayer)
             .setProperty('vid', enabled ? 'auto' : 'no');
+        pLog("setVideoTrackEnabled", "enabled=$enabled");
       }
     } catch (e) {
       Log.logPrint(e);
@@ -567,8 +741,46 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     await AudioNotification.instance.hide();
   }
 
+  /// 打印窗口真实状态（排障用）
+  Future<void> logRealWindowState(String action) async {
+    try {
+      final full = await windowManager.isFullScreen();
+      final maximized = await windowManager.isMaximized();
+      final minimized = await windowManager.isMinimized();
+      final focused = await windowManager.isFocused();
+      pLog(
+        action,
+        "real[fullScreen=$full maximized=$maximized minimized=$minimized "
+            "focused=$focused] $playerStateSnapshot",
+      );
+    } catch (e) {
+      Log.logPrint(e);
+    }
+  }
+
+  /// 用窗口真实状态纠正 UI 全屏状态
+  ///
+  /// ESC / 鼠标侧键是直接调用 windowManager.setFullScreen(false) 退出原生全屏的，
+  /// 只改了窗口没改 fullScreenState，界面会一直停在全屏布局，
+  /// 之后双击也判断成「本来就不在全屏」而重新进入全屏（表现为任务栏闪一下）。
+  Future<void> syncFullScreenStateFromWindow() async {
+    try {
+      final nativeFull = await windowManager.isFullScreen();
+      if (!nativeFull && fullScreenState.value) {
+        pLog("syncFullScreenState(纠正:窗口已退出全屏)", playerStateSnapshot);
+        fullScreenState.value = false;
+      }
+      if (nativeFull) {
+        pLog("syncFullScreenState(窗口仍处于全屏)", playerStateSnapshot);
+      }
+    } catch (e) {
+      Log.logPrint(e);
+    }
+  }
+
   /// 进入全屏
   void enterFullScreen() {
+    pLog("enterFullScreen(请求)", playerStateSnapshot);
     windowFullScreenState.value = false;
     fullScreenState.value = true;
     if (Platform.isAndroid || Platform.isIOS) {
@@ -584,11 +796,13 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     if (Platform.isAndroid || Platform.isIOS) {
       onChatMessageReceived();
     }
+    logRealWindowState("enterFullScreen(完成)");
     //danmakuController?.clear();
   }
 
   /// 退出全屏
   void exitFull() {
+    pLog("exitFull(请求)", playerStateSnapshot);
     hideFloatingChat();
     if (Platform.isAndroid || Platform.isIOS) {
       SystemChrome.setEnabledSystemUIMode(
@@ -600,6 +814,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       windowManager.setFullScreen(false);
     }
     fullScreenState.value = false;
+    logRealWindowState("exitFull(完成)");
 
     //danmakuController?.clear();
   }
@@ -808,17 +1023,61 @@ mixin PlayerGestureControlMixin
   }
 
   /// 双击全屏/退出全屏
+  ///
+  /// 以窗口真实全屏状态为准：ESC / 侧键直接改窗口状态，UI 状态可能已经失配，
+  /// 只看 fullScreenState 会把「想退出」判断成「想进入」。
   void onDoubleTap(TapDownDetails details) {
     if (lockControlsState.value) {
+      pLog("双击(忽略:控制器已锁定)");
       return;
     }
+    pLog("双击(触发)", playerStateSnapshot);
+    _toggleFullScreenByDoubleTap();
+  }
+
+  Future<void> _toggleFullScreenByDoubleTap() async {
+    bool nativeFull = false;
+    try {
+      nativeFull = await windowManager.isFullScreen();
+    } catch (e) {
+      Log.logPrint(e);
+    }
+    pLog("双击全屏切换", "nativeFull=$nativeFull $playerStateSnapshot");
     if (windowFullScreenState.value) {
       exitWindowFullScreen();
-    } else if (fullScreenState.value) {
+    } else if (nativeFull || fullScreenState.value) {
+      // 原生窗口还在全屏，或者 UI 认为自己在全屏：都走退出，顺带把状态对齐
       exitFull();
+      _verifyExitedFullScreen();
     } else {
       enterFullScreen();
     }
+    logRealWindowState("双击全屏切换(处理后)");
+  }
+
+  /// 双击退出全屏后的兜底核对
+  ///
+  /// setFullScreen 是异步的平台调用，偶尔（刚切过全屏 / 刚失焦恢复）没生效，
+  /// 表现就是「双击了但还在全屏，只有任务栏闪一下」。这里 300ms 后核对真实状态，
+  /// 仍处于全屏且 UI 也认为已退出时再退一次。
+  void _verifyExitedFullScreen() {
+    Future.delayed(const Duration(milliseconds: 300), () async {
+      try {
+        if (fullScreenState.value) {
+          // 期间又进入全屏（用户再次双击），不打扰
+          return;
+        }
+        final stillFull = await windowManager.isFullScreen();
+        if (!stillFull) {
+          return;
+        }
+        pLog("双击退出全屏(兜底重试)", playerStateSnapshot);
+        await windowManager.setFullScreen(false);
+        await logRealWindowState("双击退出全屏(重试后)");
+      } catch (e) {
+        Log.logPrint(e);
+      }
+    });
   }
 
   bool verticalDragging = false;
@@ -1146,6 +1405,9 @@ class PlayerController extends BaseController
     hideFloatingChat();
     _frozenFrameTimer?.cancel();
     _frozenFrameTimer = null;
+    _frozenFrameWatchdog?.cancel();
+    _frozenFrameWatchdog = null;
+    _frozenFrameHoldUntil = null;
     frozenFrame.value = null;
     if (windowFullScreenState.value) {
       exitWindowFullScreen();
