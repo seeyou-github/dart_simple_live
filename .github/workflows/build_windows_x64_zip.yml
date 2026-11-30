@@ -12,10 +12,13 @@ jobs:
     runs-on: windows-latest
 
     steps:
-      - name: Checkout master
+      # 必须跟随触发时选择的分支/tag：写死 ref: master 会让任何
+      # `gh workflow run --ref <分支>` 都静默构建 master 的代码，
+      # 之前用旧提交做二分验证时因此全部拿到同一个 master 产物。
+      - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: master
+          ref: ${{ github.ref }}
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
