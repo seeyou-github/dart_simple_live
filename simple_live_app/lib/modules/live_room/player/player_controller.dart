@@ -65,15 +65,15 @@ mixin PlayerMixin {
             hwdec: AppSettingsController.instance.videoHardwareDecoder.value,
           )
         : AppSettingsController.instance.playerCompatMode.value
-        ? const VideoControllerConfiguration(
-            vo: 'mediacodec_embed',
-            hwdec: 'mediacodec',
-          )
-        : VideoControllerConfiguration(
-            enableHardwareAcceleration:
-                AppSettingsController.instance.hardwareDecode.value,
-            androidAttachSurfaceAfterVideoParameters: false,
-          ),
+            ? const VideoControllerConfiguration(
+                vo: 'mediacodec_embed',
+                hwdec: 'mediacodec',
+              )
+            : VideoControllerConfiguration(
+                enableHardwareAcceleration:
+                    AppSettingsController.instance.hardwareDecode.value,
+                androidAttachSurfaceAfterVideoParameters: false,
+              ),
   );
 }
 
@@ -100,6 +100,15 @@ mixin PlayerStateMixin on PlayerMixin {
 
   /// 是否显示控制器
   RxBool showControlsState = false.obs;
+
+  /// 移动端全屏且弹幕关闭时，悬浮聊天是否显示
+  RxBool floatingChatVisible = false.obs;
+
+  /// 悬浮聊天的 30 秒无新消息隐藏计时器
+  Timer? floatingChatHideTimer;
+
+  /// 竖屏直播是否已自动进入过全屏（每次进入播放页只自动进入一次）
+  bool autoFullScreenForVerticalDone = false;
 
   /// 是否显示设置窗口
   RxBool showSettingState = false.obs;
@@ -136,7 +145,8 @@ mixin PlayerStateMixin on PlayerMixin {
   bool _capturingFrozenFrame = false;
 
   /// 是否应显示全屏播放器 UI（系统全屏 或 窗口全屏）
-  bool get isFullScreenUI => fullScreenState.value || windowFullScreenState.value;
+  bool get isFullScreenUI =>
+      fullScreenState.value || windowFullScreenState.value;
 
   /// 切换窗口全屏（视频铺满窗口，不改变系统窗口状态）
   void toggleWindowFullScreen() {
@@ -220,6 +230,49 @@ mixin PlayerStateMixin on PlayerMixin {
     hideControlsTimer = Timer(const Duration(seconds: 5), hideControls);
   }
 
+  /// 是否可以显示悬浮聊天：仅移动端全屏、弹幕关闭、非音频模式时
+  bool get canShowFloatingChat =>
+      (Platform.isAndroid || Platform.isIOS) &&
+      fullScreenState.value &&
+      !windowFullScreenState.value &&
+      !smallWindowState.value &&
+      !audioMode.value &&
+      !showDanmakuState.value;
+
+  void hideFloatingChat() {
+    floatingChatVisible.value = false;
+    floatingChatHideTimer?.cancel();
+    floatingChatHideTimer = null;
+  }
+
+  void resetFloatingChatHideTimer() {
+    floatingChatHideTimer?.cancel();
+    floatingChatHideTimer =
+        Timer(const Duration(seconds: 30), hideFloatingChat);
+  }
+
+  /// 收到新聊天消息：移动端全屏且弹幕关闭时显示悬浮聊天并重新计时
+  void onChatMessageReceived() {
+    if (!canShowFloatingChat) {
+      return;
+    }
+    floatingChatVisible.value = true;
+    resetFloatingChatHideTimer();
+  }
+
+  /// 点击下半区域显示/隐藏悬浮聊天
+  void toggleFloatingChat() {
+    if (!canShowFloatingChat) {
+      return;
+    }
+    if (floatingChatVisible.value) {
+      hideFloatingChat();
+    } else {
+      floatingChatVisible.value = true;
+      resetFloatingChatHideTimer();
+    }
+  }
+
   void updateScaleMode() {
     var boxFit = BoxFit.contain;
     double? aspectRatio;
@@ -292,6 +345,25 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
 
   //final VolumeController volumeController = VolumeController();
 
+  /// 检测到竖屏直播时自动进入全屏（移动端）
+  void checkAutoFullScreenForVerticalVideo() {
+    if (autoFullScreenForVerticalDone ||
+        !(Platform.isAndroid || Platform.isIOS)) {
+      return;
+    }
+    final width = player.state.width;
+    final height = player.state.height;
+    if (width == null || height == null || width <= 0 || height <= 0) {
+      return;
+    }
+    if (height > width) {
+      autoFullScreenForVerticalDone = true;
+      if (!fullScreenState.value) {
+        enterFullScreen();
+      }
+    }
+  }
+
   /// 初始化一些系统状态
   void initSystem() async {
     if (Platform.isAndroid || Platform.isIOS) {
@@ -360,6 +432,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     _frozenFrameTimer = null;
     await captureFrozenFrame();
     audioMode.value = true;
+    hideFloatingChat();
     danmakuController?.clear();
     // 只听声音，屏幕不需要常亮（失败不影响音频模式生效）
     try {
@@ -503,11 +576,15 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     } else {
       windowManager.setFullScreen(true);
     }
+    if (Platform.isAndroid || Platform.isIOS) {
+      onChatMessageReceived();
+    }
     //danmakuController?.clear();
   }
 
   /// 退出全屏
   void exitFull() {
+    hideFloatingChat();
     if (Platform.isAndroid || Platform.isIOS) {
       SystemChrome.setEnabledSystemUIMode(
         SystemUiMode.edgeToEdge,
@@ -752,6 +829,10 @@ mixin PlayerGestureControlMixin
     if (lockControlsState.value && fullScreenState.value) {
       return;
     }
+    // 下半区域的拖动交给悬浮聊天列表滚动，不调整亮度/音量
+    if (canShowFloatingChat && details.globalPosition.dy >= Get.height * 0.5) {
+      return;
+    }
 
     final dy = details.globalPosition.dy;
     // 开始位置必须是中间2/4的位置
@@ -937,6 +1018,7 @@ class PlayerController extends BaseController
       );
       isVertical.value =
           (player.state.height ?? 9) > (player.state.width ?? 16);
+      checkAutoFullScreenForVerticalVideo();
     });
     _heightSubscription = player.stream.height.listen((event) {
       Log.d(
@@ -944,6 +1026,7 @@ class PlayerController extends BaseController
       );
       isVertical.value =
           (player.state.height ?? 9) > (player.state.width ?? 16);
+      checkAutoFullScreenForVerticalVideo();
     });
   }
 
@@ -1055,6 +1138,7 @@ class PlayerController extends BaseController
   @override
   void onClose() async {
     Log.w("播放器关闭");
+    hideFloatingChat();
     _frozenFrameTimer?.cancel();
     _frozenFrameTimer = null;
     frozenFrame.value = null;

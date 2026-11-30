@@ -130,6 +130,44 @@ Widget buildPlayerTopBar(
   );
 }
 
+/// 移动端全屏、弹幕关闭时悬浮显示的聊天列表
+Widget _buildFloatingChatList(LiveRoomController controller) {
+  return ListView.builder(
+    // 倒序排列，最新消息在最底部，且列表默认停在底部
+    reverse: true,
+    padding: const EdgeInsets.symmetric(horizontal: 12),
+    itemCount: controller.messages.length,
+    itemBuilder: (_, i) {
+      final item = controller.messages[controller.messages.length - 1 - i];
+      final message = item.message?.message ?? item.superChat?.message ?? "";
+      final userName = item.message?.userName ?? item.superChat?.userName ?? "";
+      return Obx(
+        () {
+          final showName =
+              AppSettingsController.instance.chatShowUserName.value;
+          return Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.black.withAlpha(120),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(
+              showName && userName.isNotEmpty ? "$userName：$message" : message,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Color(0xFFAAAAAA),
+                fontSize: 14,
+              ),
+            ),
+          );
+        },
+      );
+    },
+  );
+}
+
 /// 音频模式下的画面占位
 ///
 /// 音频模式会关闭视频解码（mpv `vid=no`），画面不再刷新：
@@ -342,6 +380,44 @@ Widget buildFullControls(
               ),
             ),
           ),
+        ),
+
+        // 移动端全屏且弹幕关闭时，下半区域的悬浮聊天
+        Obx(
+          () {
+            if (!controller.canShowFloatingChat) {
+              return const SizedBox.shrink();
+            }
+            final screenHeight = MediaQuery.sizeOf(videoState.context).height;
+            final bottomInset = 80 + padding.bottom;
+            final tapAreaHeight = screenHeight * 0.5 - bottomInset;
+            return Positioned(
+              left: 0,
+              right: 0,
+              bottom: bottomInset,
+              height: tapAreaHeight > 0 ? tapAreaHeight : screenHeight * 0.3,
+              child: GestureDetector(
+                onTap: controller.toggleFloatingChat,
+                child: Stack(
+                  children: [
+                    // 透明区域保证下半区域点击也能显示/隐藏悬浮聊天
+                    Positioned.fill(
+                      child: Container(color: Colors.transparent),
+                    ),
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      bottom: 0,
+                      height: screenHeight * 0.3,
+                      child: controller.floatingChatVisible.value
+                          ? _buildFloatingChatList(controller)
+                          : const SizedBox.shrink(),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
         ),
 
         // 顶部

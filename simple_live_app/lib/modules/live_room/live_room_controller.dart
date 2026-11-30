@@ -77,6 +77,9 @@ class LiveRoomController extends PlayerController
   /// 聊天信息（普通聊天 / 系统消息 / SC 醒目留言卡片）
   RxList<ChatListItem> messages = RxList<ChatListItem>();
 
+  /// 聊天消息变化监听（用于移动端全屏悬浮聊天的显示与自动隐藏计时）
+  StreamSubscription<List<ChatListItem>>? _chatMessagesSubscription;
+
   /// 清晰度数据
   RxList<LivePlayQuality> qualites = RxList<LivePlayQuality>();
 
@@ -168,6 +171,11 @@ class LiveRoomController extends PlayerController
     loadData();
 
     scrollController.addListener(scrollListener);
+    _chatMessagesSubscription = messages.listen((_) {
+      if (messages.isNotEmpty) {
+        onChatMessageReceived();
+      }
+    });
 
     super.onInit();
   }
@@ -1047,10 +1055,8 @@ class LiveRoomController extends PlayerController
                 Obx(
                   () => SettingsSwitch(
                     title: "过滤表情",
-                    subtitle:
-                        "删除弹幕与聊天文字中的表情（含 [微笑] 标签），仅显示文字",
-                    value:
-                        AppSettingsController.instance.danmuStripEmoji.value,
+                    subtitle: "删除弹幕与聊天文字中的表情（含 [微笑] 标签），仅显示文字",
+                    value: AppSettingsController.instance.danmuStripEmoji.value,
                     onChanged: (e) {
                       AppSettingsController.instance.setDanmuStripEmoji(e);
                     },
@@ -1218,6 +1224,8 @@ class LiveRoomController extends PlayerController
     // 清除全部消息
     liveDanmaku.stop();
     messages.clear();
+    hideFloatingChat();
+    autoFullScreenForVerticalDone = false;
     danmakuController?.clear();
     // 换房间后重复弹幕对比不跨房间
     _recentDanmakuTexts.clear();
@@ -1504,6 +1512,7 @@ ${error?.stackTrace}''');
     // 离开直播间时清掉通知栏，避免残留一个无法关闭的音频通知
     stopAudioNotification();
     scrollController.removeListener(scrollListener);
+    _chatMessagesSubscription?.cancel();
     autoExitTimer?.cancel();
 
     liveDanmaku.stop();
