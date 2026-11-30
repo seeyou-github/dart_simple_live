@@ -108,6 +108,9 @@ Widget buildPlayerTopBar(
               case 5:
                 controller.enablePIP();
                 break;
+              case 6:
+                controller.refreshVideoOutputManually();
+                break;
             }
           },
           itemBuilder: (context) => [
@@ -135,6 +138,9 @@ Widget buildPlayerTopBar(
             ),
             const PopupMenuItem(value: 2, child: Text("画面尺寸")),
             const PopupMenuItem(value: 5, child: Text("悬浮窗")),
+            // 桌面端应急入口：视频输出纹理异常（发白 / 花屏 / 卡帧）时重建一次
+            if (!Platform.isAndroid && !Platform.isIOS)
+              const PopupMenuItem(value: 6, child: Text("刷新画面")),
             const PopupMenuItem(value: 3, child: Text("复制链接")),
             const PopupMenuItem(value: 4, child: Text("播放信息")),
           ],
@@ -358,24 +364,73 @@ Widget buildAudioModeButton(LiveRoomController controller) {
 
 /// 仅负责「拖动窗口移动」的容器（替代 window_manager 的 DragToMoveArea）
 ///
-/// DragToMoveArea 内部自带 onDoubleTap（最大化 / 还原），它和外层
-/// GestureDetector 的 double tap 识别器会同时命中同一个双击：
-/// 双击先按「退出全屏」处理，紧接着又被「最大化」覆盖，
-/// 表现为「双击无法退出全屏、只有任务栏闪一下」。
-/// 这里只保留拖动能力，双击统一交给播放器自己的 GestureDetector。
-class _DragOnlyArea extends StatelessWidget {
-  const _DragOnlyArea({required this.child});
+/// 不能再用 `GestureDetector(onPanStart:)`：
+/// 鼠标指针的 pan 阈值只有 1 逻辑像素，双击时手抖一下就会让 pan 抢先获胜，
+/// 内层的双击识别器被淘汰 → 表现为「双击无反应」；
+/// 而且 pan 命中后会立刻 `startDragging()`，窗口进入拖动状态、焦点丢失，
+/// 触发「失焦 → 音频模式 → vid=no」，退出音频模式时视频输出重建不完整，
+/// 画面就变成一整层发白的脏纹理（全屏/窗口全屏下最明显）。
+///
+/// 这里改用 [Listener]：只旁路监听原始指针事件，不参与手势竞技场，
+/// 双击、单击、长按全部不受影响；只有真正拖动超过阈值才让窗口跟随。
+class _DragOnlyArea extends StatefulWidget {
+  const _DragOnlyArea({required this.child, this.enabled = true});
 
   final Widget child;
 
+  /// 系统全屏下窗口不可移动，直接关闭拖动，避免误触发窗口拖拽
+  final bool enabled;
+
+  @override
+  State<_DragOnlyArea> createState() => _DragOnlyAreaState();
+}
+
+class _DragOnlyAreaState extends State<_DragOnlyArea> {
+  /// 按下位置与是否已进入拖动
+  Offset? _pointerDownAt;
+  bool _dragging = false;
+
+  /// 判定为拖动的位移阈值（逻辑像素）
+  static const double _dragThreshold = 5;
+
+  void _reset() {
+    _pointerDownAt = null;
+    _dragging = false;
+  }
+
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    if (!widget.enabled) {
+      return widget.child;
+    }
+    return Listener(
       behavior: HitTestBehavior.translucent,
-      onPanStart: (_) {
+      onPointerDown: (event) {
+        if (event.buttons & kPrimaryButton == 0) {
+          return;
+        }
+        _pointerDownAt = event.position;
+        _dragging = false;
+      },
+      onPointerMove: (event) {
+        var start = _pointerDownAt;
+        if (start == null || _dragging) {
+          return;
+        }
+        // 拖动中途松开了按键（例如已被系统接管）：结束本次判定
+        if (event.buttons & kPrimaryButton == 0) {
+          _reset();
+          return;
+        }
+        if ((event.position - start).distance < _dragThreshold) {
+          return;
+        }
+        _dragging = true;
         windowManager.startDragging();
       },
-      child: child,
+      onPointerUp: (_) => _reset(),
+      onPointerCancel: (_) => _reset(),
+      child: widget.child,
     );
   }
 }
@@ -458,6 +513,8 @@ Widget buildFullControls(
   final isMobile = Platform.isAndroid || Platform.isIOS;
   GlobalKey volumeButtonkey = GlobalKey();
   return _DragOnlyArea(
+    // 系统全屏下窗口本就不可移动：禁用拖动，彻底避免拖动吞掉双击
+    enabled: !controller.fullScreenState.value,
     child: Stack(
       children: [
         Container(),
@@ -482,15 +539,20 @@ Widget buildFullControls(
             onTap: controller.onTap,
             onDoubleTapDown: controller.onDoubleTap,
             // 右键由 playerControls 外层 Listener 统一处理
+            // 竖向拖动（调亮度/音量）只属于移动端。桌面端挂着它会让
+            // 鼠标 1 像素的抖动就把双击判定抢走（鼠标 pan 阈值只有 1px），
+            // 表现就是「全屏时双击没反应、只有任务栏闪一下」。
+            onVerticalDragStart:
+                isMobile ? controller.onVerticalDragStart : null,
+            onVerticalDragUpdate:
+                isMobile ? controller.onVerticalDragUpdate : null,
+            onVerticalDragEnd: isMobile ? controller.onVerticalDragEnd : null,
             onLongPress: () {
               if (controller.lockControlsState.value) {
                 return;
               }
               showFollowUser(controller);
             },
-            onVerticalDragStart: controller.onVerticalDragStart,
-            onVerticalDragUpdate: controller.onVerticalDragUpdate,
-            onVerticalDragEnd: controller.onVerticalDragEnd,
             child: MouseRegion(
               onHover: controller.onHover,
               child: Container(
@@ -823,9 +885,12 @@ Widget buildControls(
           onTap: controller.onTap,
           onDoubleTapDown: controller.onDoubleTap,
           // 右键由 playerControls 外层 Listener 统一处理
-          onVerticalDragStart: controller.onVerticalDragStart,
-          onVerticalDragUpdate: controller.onVerticalDragUpdate,
-          onVerticalDragEnd: controller.onVerticalDragEnd,
+          // 竖向调节（亮度/音量）仅移动端：桌面端会抢走鼠标双击
+          onVerticalDragStart:
+              isMobile ? controller.onVerticalDragStart : null,
+          onVerticalDragUpdate:
+              isMobile ? controller.onVerticalDragUpdate : null,
+          onVerticalDragEnd: isMobile ? controller.onVerticalDragEnd : null,
           //onLongPress: controller.showDebugInfo,
           child: MouseRegion(
             onEnter: controller.onEnter,

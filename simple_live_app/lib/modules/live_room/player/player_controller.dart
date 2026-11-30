@@ -223,6 +223,9 @@ mixin PlayerStateMixin on PlayerMixin {
       'audio=${audioMode.value}${audioModeManual ? "(manual)" : ""} '
       'vid=${videoTrackEnabledState ? "on" : "off"} '
       'frame=${frozenFrame.value?.length ?? 0}B '
+      'tex=${videoController.id.value} '
+      'rect=${videoController.rect.value?.width.toInt()}x'
+      '${videoController.rect.value?.height.toInt()} '
       'controls=${showControlsState.value} lock=${lockControlsState.value}';
 
   /// 切换窗口全屏（视频铺满窗口，不改变系统窗口状态）
@@ -500,6 +503,8 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
   /// 释放一些系统状态
   Future resetSystem() async {
     _pipSubscription?.cancel();
+    _videoOutputRefreshTimer?.cancel();
+    _videoOutputRefreshTimer = null;
     //pip.dispose();
     await SystemChrome.setEnabledSystemUIMode(
       SystemUiMode.edgeToEdge,
@@ -750,6 +755,72 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     } catch (e) {
       Log.logPrint(e);
     }
+    // 恢复视频轨道后 mpv 会重建视频输出链路，但 media_kit 注册的纹理
+    // 只有在「尺寸变化」时才会重建；尺寸没变就一直是 vid=no 之前那张
+    // 已经失效的表面，表现为整块发白/发灰的脏画面（全屏时最明显）。
+    // 这里主动抖动一次尺寸，逼原生侧重新分配渲染表面与纹理。
+    if (enabled) {
+      _scheduleVideoOutputRefresh("vid=auto");
+    }
+  }
+
+  /// 重建视频输出的定时器（多次触发只保留最后一次）
+  Timer? _videoOutputRefreshTimer;
+
+  /// 主动刷新视频输出纹理
+  ///
+  /// 原生侧 `CheckAndResize` 只在视频尺寸变化时才重建纹理，
+  /// 所以直接用当前尺寸调用 setSize 是空操作：先 +2 再还原，
+  /// 让原生侧真正走一次 Resize（不闪黑，因为尺寸几乎不变）。
+  void _scheduleVideoOutputRefresh(String reason) {
+    if (Platform.isAndroid || Platform.isIOS) {
+      return;
+    }
+    _videoOutputRefreshTimer?.cancel();
+    _videoOutputRefreshTimer = Timer(const Duration(milliseconds: 300), () {
+      _videoOutputRefreshTimer = null;
+      _refreshVideoOutput(reason);
+    });
+  }
+
+  Future<void> _refreshVideoOutput(String reason, {int attempt = 0}) async {
+    if (Platform.isAndroid || Platform.isIOS) {
+      return;
+    }
+    try {
+      final platform = await videoController.platform.future;
+      final width = player.state.width ?? 0;
+      final height = player.state.height ?? 0;
+      if (width <= 0 || height <= 0) {
+        // 视频尺寸还没解析出来（刚开播 / 刚切轨道）：稍后重试
+        if (attempt < 3) {
+          Timer(
+            const Duration(milliseconds: 500),
+            () => _refreshVideoOutput(reason, attempt: attempt + 1),
+          );
+        }
+        return;
+      }
+      await platform.setSize(width: width + 2, height: height + 2);
+      await Future.delayed(const Duration(milliseconds: 120));
+      await platform.setSize(width: width, height: height);
+      pLog(
+        "视频输出已重建",
+        "$reason size=$width x $height $videoOutputSnapshot",
+      );
+    } catch (e) {
+      Log.logPrint(e);
+    }
+  }
+
+  /// 视频输出快照（纹理 id / 原生上报的绘制尺寸），排障用
+  String get videoOutputSnapshot =>
+      'tex=${videoController.id.value} rect=${videoController.rect.value}';
+
+  /// 手动刷新视频输出（应急入口：画面发白 / 花屏 / 卡在上一帧时使用）
+  Future<void> refreshVideoOutputManually() async {
+    pLog("手动刷新视频输出", playerStateSnapshot);
+    await _refreshVideoOutput("manual");
   }
 
   /// 桌面端：窗口最小化或失去焦点后的音频模式调度
