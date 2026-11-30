@@ -90,7 +90,13 @@ class LiveRoomPage extends GetView<LiveRoomController> {
                 controller.exitFull();
               }
             },
+            // 全屏播放页必须自己压一块纯黑底：
+            // 窗口全屏时画面上只剩 Video，一旦视频纹理还没出帧 / 正在重建，
+            // 露出来的就是 Scaffold 的 scaffoldBackgroundColor。
+            // 亮色主题（跟随系统）下那是纯白，看起来就是"整块视频被洗白"，
+            // 未开播的直播间更是直接一片白（"未开播"还是白字，直接看不见）。
             child: Scaffold(
+              backgroundColor: Colors.black,
               body: buildMediaPlayer(),
             ),
           );
@@ -228,47 +234,85 @@ class LiveRoomPage extends GetView<LiveRoomController> {
       boxFit = BoxFit.contain;
       aspectRatio = 4 / 3;
     }
-    return Stack(
-      children: [
-        // 必须用 Obx 单独包裹 Video：本方法在 OrientationBuilder / PiPSwitcher
-        // 的回调里构建，那里读到的 Rx 不会被页面外层 Obx 追踪，音频模式切换后
-        // Video 不会重建、配置不更新，进后台依旧被 media_kit 暂停。
-        // Obx 内读取 audioMode / playerAutoPause，切换时实时更新 Video 配置；
-        // Video 使用 GlobalKey，重建不中断播放。
-        Obx(
-          () {
-            // （移动端）「进入后台自动暂停」开启时，进后台暂停播放；
-            // 音频模式下（含手动开启）进后台应继续播放音频，不暂停
-            final pauseOnBackground =
-                AppSettingsController.instance.playerAutoPause.value &&
-                    !controller.audioMode.value;
-            return Video(
-              key: controller.globalPlayerKey,
-              controller: controller.videoController,
-              pauseUponEnteringBackgroundMode: pauseOnBackground,
-              resumeUponEnteringForegroundMode: pauseOnBackground,
-              controls: (state) {
-                return playerControls(state, controller);
-              },
-              aspectRatio: aspectRatio,
-              fit: boxFit,
-              // 自己实现
-              wakelock: false,
-            );
-          },
-        ),
-        Obx(
-          () => Visibility(
-            visible: !controller.liveStatus.value,
-            child: const Center(
-              child: Text(
-                "未开播",
-                style: TextStyle(fontSize: 16, color: Colors.white),
+    // 播放器区域强制压一块纯黑底（Stack 尺寸跟随父级，ColoredBox 会铺满）：
+    // Video 内部那层 fill 只有在拿到纹理/rect 之后才真正铺开，视频还没出帧、
+    // 刚切清晰度、或未开播时都会露出下层背景。桌面端页面背景跟随系统主题，
+    // 亮色主题下是纯白 —— 这就是"整块视频被洗白 / 未开播窗口全屏一片白"的来源。
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        _logPlayerLayout(constraints);
+        return _buildMediaPlayerBody(boxFit, aspectRatio);
+      },
+    );
+  }
+
+  /// 记录播放器布局尺寸（只在变化时打点）
+  ///
+  /// 白屏排查必须知道"播放器到底被布局成了多大"：如果它和窗口客户区不一致，
+  /// 露出来的就是窗口/主题背景；如果它是 0x0，那 Video 根本不会画。
+  void _logPlayerLayout(BoxConstraints constraints) {
+    if (constraints.maxWidth == controller.loggedPlayerWidth &&
+        constraints.maxHeight == controller.loggedPlayerHeight) {
+      return;
+    }
+    final first = controller.loggedPlayerWidth == null;
+    controller.loggedPlayerWidth = constraints.maxWidth;
+    controller.loggedPlayerHeight = constraints.maxHeight;
+    final detail = "size=${constraints.maxWidth.toStringAsFixed(1)}x"
+        "${constraints.maxHeight.toStringAsFixed(1)} "
+        "min=${constraints.minWidth.toStringAsFixed(1)}x"
+        "${constraints.minHeight.toStringAsFixed(1)} first=$first "
+        "${controller.playerStateSnapshot}";
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      controller.pLog("播放器布局", detail);
+    });
+  }
+
+  Widget _buildMediaPlayerBody(BoxFit boxFit, double? aspectRatio) {
+    return ColoredBox(
+      color: Colors.black,
+      child: Stack(
+        children: [
+          // 必须用 Obx 单独包裹 Video：本方法在 OrientationBuilder / PiPSwitcher
+          // 的回调里构建，那里读到的 Rx 不会被页面外层 Obx 追踪，音频模式切换后
+          // Video 不会重建、配置不更新，进后台依旧被 media_kit 暂停。
+          // Obx 内读取 audioMode / playerAutoPause，切换时实时更新 Video 配置；
+          // Video 使用 GlobalKey，重建不中断播放。
+          Obx(
+            () {
+              // （移动端）「进入后台自动暂停」开启时，进后台暂停播放；
+              // 音频模式下（含手动开启）进后台应继续播放音频，不暂停
+              final pauseOnBackground =
+                  AppSettingsController.instance.playerAutoPause.value &&
+                      !controller.audioMode.value;
+              return Video(
+                key: controller.globalPlayerKey,
+                controller: controller.videoController,
+                pauseUponEnteringBackgroundMode: pauseOnBackground,
+                resumeUponEnteringForegroundMode: pauseOnBackground,
+                controls: (state) {
+                  return playerControls(state, controller);
+                },
+                aspectRatio: aspectRatio,
+                fit: boxFit,
+                // 自己实现
+                wakelock: false,
+              );
+            },
+          ),
+          Obx(
+            () => Visibility(
+              visible: !controller.liveStatus.value,
+              child: const Center(
+                child: Text(
+                  "未开播",
+                  style: TextStyle(fontSize: 16, color: Colors.white),
+                ),
               ),
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 

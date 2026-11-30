@@ -1488,6 +1488,7 @@ ${stack ?? "无堆栈"}''');
   @override
   void onWindowBlur() {
     pLog("onWindowBlur", playerStateSnapshot);
+    logRenderEnvironment("onWindowBlur");
     isBackground = true;
     applyRoomActivityState();
     scheduleAutoAudioMode();
@@ -1497,6 +1498,7 @@ ${stack ?? "无堆栈"}''');
   @override
   void onWindowFocus() {
     pLog("onWindowFocus", playerStateSnapshot);
+    logRenderEnvironment("onWindowFocus");
     _confirmWindowForeground();
   }
 

@@ -389,11 +389,17 @@ Widget buildPlayerDebugHud(LiveRoomController controller) {
             final rect = controller.videoController.rect.value;
             final decodeWidth = controller.player.state.width;
             final decodeHeight = controller.player.state.height;
+            // 静帧大小要精确到字节：空白帧的 JPEG 只有 1~3KB，
+            // 用 K 取整会显示成 0K，和「没有静帧」完全分不清（排查时误导过一次）
+            final frameBytes = controller.frozenFrame.value?.length;
+            final frameLabel = frameBytes == null
+                ? "-"
+                : (frameBytes < 1024 ? "${frameBytes}B" : "${frameBytes ~/ 1024}K");
             final text = 'F${controller.fullScreenState.value ? 1 : 0}'
                 ' W${controller.windowFullScreenState.value ? 1 : 0}'
                 ' A${controller.audioMode.value ? 1 : 0}'
                 ' V${controller.videoTrackEnabledState ? 1 : 0}'
-                ' S${(controller.frozenFrame.value?.length ?? 0) ~/ 1024}K'
+                ' S$frameLabel'
                 ' ${controller.audioModeManual ? "M" : "-"}'
                 ' D${decodeWidth ?? "-"}x${decodeHeight ?? "-"}'
                 ' T${textureId == null ? "-" : "ok"}'

@@ -108,6 +108,89 @@ mixin PlayerStateMixin on PlayerMixin {
   /// 是否显示控制器
   RxBool showControlsState = false.obs;
 
+  /// 渲染环境快照计时器（全屏播放期间周期打点）
+  Timer? _stateSnapshotTimer;
+
+  /// 渲染环境快照：主题背景色 / 布局尺寸 / 真实窗口状态
+  ///
+  /// 光看播放器状态判断不了"白底从哪来"：`Scaffold` 的背景色跟着主题走
+  /// （亮色主题是纯白），Flutter 布局尺寸和真实窗口尺寸不一致时还会露出一块
+  /// 没被绘制的客户区。这两样都必须留证据，否则只能靠猜。
+  void logRenderEnvironment(String action) {
+    if (Platform.isAndroid || Platform.isIOS) {
+      return;
+    }
+    String theme;
+    String mediaQuery;
+    try {
+      final context = Get.context;
+      if (context == null) {
+        theme = "context=null";
+        mediaQuery = "context=null";
+      } else {
+        final data = MediaQuery.of(context);
+        final t = Theme.of(context);
+        theme = "brightness=${t.brightness.name} "
+            "scaffold=${t.scaffoldBackgroundColor} "
+            "canvas=${t.canvasColor} card=${t.cardColor} "
+            "themeMode=${AppSettingsController.instance.themeMode.value}";
+        mediaQuery = "mq=${data.size.width.toInt()}x${data.size.height.toInt()} "
+            "dpr=${data.devicePixelRatio.toStringAsFixed(2)} "
+            "pad=${data.padding} viewPad=${data.viewPadding}";
+      }
+    } catch (e) {
+      theme = "theme(读取失败:$e)";
+      mediaQuery = "";
+    }
+    pLog("$action(渲染环境)", "$theme $mediaQuery $playerStateSnapshot");
+    logWindowSnapshot(action);
+  }
+
+  /// 真实窗口状态快照（异步接口，单独打一行）
+  Future<void> logWindowSnapshot(String action) async {
+    try {
+      final results = await Future.wait([
+        windowManager.isFullScreen(),
+        windowManager.isMaximized(),
+        windowManager.isMinimized(),
+        windowManager.isFocused(),
+        windowManager.getSize(),
+        windowManager.getPosition(),
+      ]);
+      pLog(
+        "$action(真实窗口)",
+        "fullScreen=${results[0]} max=${results[1]} min=${results[2]} "
+            "focused=${results[3]} size=${results[4]} pos=${results[5]} "
+            "winFull=${windowFullScreenState.value} "
+            "small=${smallWindowState.value}",
+      );
+    } catch (e) {
+      pLog("$action(真实窗口读取失败)", "$e");
+    }
+  }
+
+  /// 开始周期打点（全屏播放期间每 5 秒一次，便于把白屏时刻和状态对上）
+  void startStateSnapshot() {
+    if (Platform.isAndroid || Platform.isIOS) {
+      return;
+    }
+    if (_stateSnapshotTimer != null) {
+      return;
+    }
+    _stateSnapshotTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      logRenderEnvironment("周期快照");
+    });
+  }
+
+  void stopStateSnapshot() {
+    _stateSnapshotTimer?.cancel();
+    _stateSnapshotTimer = null;
+  }
+
+  /// 播放器布局尺寸的上一帧记录（变化时打点用）
+  double? loggedPlayerWidth;
+  double? loggedPlayerHeight;
+
   /// 音量按钮的 GlobalKey
   ///
   /// 必须由 controller 持有：过去它是 build 方法里的局部变量
@@ -315,6 +398,8 @@ mixin PlayerStateMixin on PlayerMixin {
     windowFullScreenState.value = true;
     showControls();
     pLog("enterWindowFullScreen(完成)", playerStateSnapshot);
+    startStateSnapshot();
+    logRenderEnvironment("enterWindowFullScreen");
   }
 
   /// 退出窗口全屏
@@ -322,6 +407,10 @@ mixin PlayerStateMixin on PlayerMixin {
     pLog("exitWindowFullScreen", "before[$playerStateSnapshot]");
     windowFullScreenState.value = false;
     pLog("exitWindowFullScreen(完成)", playerStateSnapshot);
+    logRenderEnvironment("exitWindowFullScreen");
+    if (!fullScreenState.value) {
+      stopStateSnapshot();
+    }
   }
 
   /// 显示手势Tip
@@ -352,11 +441,15 @@ mixin PlayerStateMixin on PlayerMixin {
 
   /// 隐藏控制器
   void hideControls() {
+    if (showControlsState.value) {
+      pLog("控件栏(隐藏)", playerStateSnapshot);
+    }
     showControlsState.value = false;
     hideControlsTimer?.cancel();
   }
 
   void setLockState() {
+    pLog("锁屏按钮(切换)", "before lock=${lockControlsState.value}");
     lockControlsState.value = !lockControlsState.value;
     if (lockControlsState.value) {
       showControlsState.value = false;
@@ -367,6 +460,9 @@ mixin PlayerStateMixin on PlayerMixin {
 
   /// 显示控制器
   void showControls() {
+    if (!showControlsState.value) {
+      pLog("控件栏(显示)", playerStateSnapshot);
+    }
     showControlsState.value = true;
     resetHideControlsTimer();
   }
@@ -571,6 +667,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
   /// 释放一些系统状态
   Future resetSystem() async {
     _pipSubscription?.cancel();
+    stopStateSnapshot();
     //pip.dispose();
     await SystemChrome.setEnabledSystemUIMode(
       SystemUiMode.edgeToEdge,
@@ -729,6 +826,16 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
         frozenFrame.value = bytes;
         _armFrozenFrameWatchdog();
         _dumpFrozenFrame(bytes);
+        // 空白帧识别：mpv 在没有画面（未开播 / vid=no / 输出正在重建）时
+        // 也会"成功"返回一张图，但只有 1~3KB，整张是灰白。这种图一旦被当成
+        // 静帧铺开，就是整块白屏，所以单独记一条醒目日志。
+        if (bytes.length < 20480) {
+          pLog(
+            "captureFrozenFrame(疑似空白帧)",
+            "bytes=${bytes.length} size=${player.state.width}x"
+                "${player.state.height} $playerStateSnapshot",
+          );
+        }
         pLog(
           "captureFrozenFrame(完成)",
           "ms=${watch.elapsedMilliseconds} bytes=${bytes.length} "
@@ -995,6 +1102,8 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       onChatMessageReceived();
     }
     logRealWindowState("enterFullScreen(完成)");
+    startStateSnapshot();
+    logRenderEnvironment("enterFullScreen");
     //danmakuController?.clear();
   }
 
@@ -1013,6 +1122,8 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     }
     fullScreenState.value = false;
     logRealWindowState("exitFull(完成)");
+    logRenderEnvironment("exitFull");
+    stopStateSnapshot();
 
     //danmakuController?.clear();
   }
@@ -1046,6 +1157,8 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       }
 
       windowManager.setAlwaysOnTop(true);
+      startStateSnapshot();
+      logRenderEnvironment("enterSmallWindow");
     }
   }
 
@@ -1059,6 +1172,8 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       windowManager.setPosition(_lastWindowPosition!);
       windowManager.setAlwaysOnTop(false);
       //windowManager.setAlignment(Alignment.center);
+      logRenderEnvironment("exitSmallWindow");
+      stopStateSnapshot();
     }
   }
 
@@ -1832,6 +1947,7 @@ class PlayerController extends BaseController
   @override
   void onClose() async {
     Log.w("播放器关闭");
+    stopStateSnapshot();
     hideFloatingChat();
     _frozenFrameTimer?.cancel();
     _frozenFrameTimer = null;
