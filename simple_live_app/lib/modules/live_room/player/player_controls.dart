@@ -1218,7 +1218,7 @@ void showPlayerSettings(LiveRoomController controller) {
             const RadioListTile(
               value: 0,
               contentPadding: AppStyle.edgeInsetsH4,
-              title: Text("适应"),
+              title: Text("等比缩放"),
               visualDensity: VisualDensity.compact,
             ),
             const RadioListTile(

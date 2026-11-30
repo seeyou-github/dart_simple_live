@@ -925,7 +925,7 @@ class LiveRoomController extends PlayerController
             children: const [
               RadioListTile(
                 value: 0,
-                title: Text("适应"),
+                title: Text("等比缩放"),
                 visualDensity: VisualDensity.compact,
               ),
               RadioListTile(

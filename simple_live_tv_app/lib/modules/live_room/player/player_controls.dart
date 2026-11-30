@@ -451,7 +451,7 @@ void showPlayerSettings(LiveRoomController controller) {
                   foucsNode: scaleFoucsNode,
                   autofocus: scaleFoucsNode.isFoucsed.value,
                   title: "画面比例",
-                  items: const {0: "适应", 1: "拉伸", 2: "铺满", 3: "16:9", 4: "4:3"},
+                  items: const {0: "等比缩放", 1: "拉伸", 2: "铺满", 3: "16:9", 4: "4:3"},
                   value: AppSettingsController.instance.scaleMode.value,
                   onChanged: (e) {
                     AppSettingsController.instance.setScaleMode(e);

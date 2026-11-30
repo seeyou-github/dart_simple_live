@@ -87,7 +87,7 @@ class PlaySettingsPage extends GetView<AppSettingsController> {
                     title: "画面尺寸",
                     value: controller.scaleMode.value,
                     valueMap: const {
-                      0: "适应",
+                      0: "等比缩放",
                       1: "拉伸",
                       2: "铺满",
                       3: "16:9",

@@ -176,7 +176,7 @@ class SettingsPage extends GetView<SettingsController> {
             autofocus: controller.scaleFoucsNode.isFoucsed.value,
             title: "画面比例",
             items: const {
-              0: "适应",
+              0: "等比缩放",
               1: "拉伸",
               2: "铺满",
               3: "16:9",
