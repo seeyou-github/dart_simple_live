@@ -15,7 +15,6 @@ import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/widgets/desktop_refresh_button.dart';
 import 'package:simple_live_app/widgets/follow_user_item.dart';
-import 'package:window_manager/window_manager.dart';
 
 /// 退出当前播放器窗口模式：窗口全屏 / 小窗 / 系统全屏
 void _exitPlayerWindowMode(LiveRoomController controller) {
@@ -354,79 +353,6 @@ Widget buildAudioModeButton(LiveRoomController controller) {
   );
 }
 
-/// 仅负责「拖动窗口移动」的容器（替代 window_manager 的 DragToMoveArea）
-///
-/// 不能再用 `GestureDetector(onPanStart:)`：
-/// 鼠标指针的 pan 阈值只有 1 逻辑像素，双击时手抖一下就会让 pan 抢先获胜，
-/// 内层的双击识别器被淘汰 → 表现为「双击无反应」；
-/// 而且 pan 命中后会立刻 `startDragging()`，窗口进入拖动状态、焦点丢失，
-/// 触发「失焦 → 音频模式 → vid=no」，退出音频模式时视频输出重建不完整，
-/// 画面就变成一整层发白的脏纹理（全屏/窗口全屏下最明显）。
-///
-/// 这里改用 [Listener]：只旁路监听原始指针事件，不参与手势竞技场，
-/// 双击、单击、长按全部不受影响；只有真正拖动超过阈值才让窗口跟随。
-class _DragOnlyArea extends StatefulWidget {
-  const _DragOnlyArea({required this.child, this.enabled = true});
-
-  final Widget child;
-
-  /// 系统全屏下窗口不可移动，直接关闭拖动，避免误触发窗口拖拽
-  final bool enabled;
-
-  @override
-  State<_DragOnlyArea> createState() => _DragOnlyAreaState();
-}
-
-class _DragOnlyAreaState extends State<_DragOnlyArea> {
-  /// 按下位置与是否已进入拖动
-  Offset? _pointerDownAt;
-  bool _dragging = false;
-
-  /// 判定为拖动的位移阈值（逻辑像素）
-  static const double _dragThreshold = 5;
-
-  void _reset() {
-    _pointerDownAt = null;
-    _dragging = false;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.enabled) {
-      return widget.child;
-    }
-    return Listener(
-      behavior: HitTestBehavior.translucent,
-      onPointerDown: (event) {
-        if (event.buttons & kPrimaryButton == 0) {
-          return;
-        }
-        _pointerDownAt = event.position;
-        _dragging = false;
-      },
-      onPointerMove: (event) {
-        var start = _pointerDownAt;
-        if (start == null || _dragging) {
-          return;
-        }
-        // 拖动中途松开了按键（例如已被系统接管）：结束本次判定
-        if (event.buttons & kPrimaryButton == 0) {
-          _reset();
-          return;
-        }
-        if ((event.position - start).distance < _dragThreshold) {
-          return;
-        }
-        _dragging = true;
-        windowManager.startDragging();
-      },
-      onPointerUp: (_) => _reset(),
-      onPointerCancel: (_) => _reset(),
-      child: widget.child,
-    );
-  }
-}
-
 /// 播放器排障 HUD：仅在开启「设置 - 其他 - 日志记录」时显示
 ///
 /// 全屏白层 / 双击失效这类问题必须先确认「当时的真实状态」：
@@ -473,32 +399,33 @@ Widget playerControls(
   // 桌面端：鼠标在播放器任意位置移动（包括控件栏本身）都显示控件栏，
   // 覆盖默认播放、系统全屏、窗口全屏三种模式
   return Listener(
-    // 右键/滚轮统一在最外层处理，避免被控件栏/浮层拦截
+    // 左键拖动调音量 / 右键单击切窗口全屏，统一在最外层处理，避免被浮层拦截
     onPointerDown: (event) {
-      if (!isDesktop || event.buttons & kSecondaryButton == 0) {
-        return;
-      }
-      // 按下先记录起点；是「拖动调音量」还是「单击切窗口全屏」到抬起时再判定
-      controller.onDesktopRightDown(event.position.dy);
-    },
-    onPointerMove: (event) {
-      if (!isDesktop || event.buttons & kSecondaryButton == 0) {
-        return;
-      }
-      controller.onDesktopRightMove(event.position.dy);
-    },
-    onPointerUp: (event) {
       if (!isDesktop) {
         return;
       }
-      // 由控制器按按下记录判定：右键纯单击才切换窗口全屏
-      if (controller.onDesktopRightUp()) {
+      if (event.buttons & kPrimaryButton != 0) {
+        // 左键按下：记录音量拖动起点
+        controller.onDesktopVolumeDragDown(event.position.dy);
+      } else if (event.buttons & kSecondaryButton != 0) {
+        // 右键单击：切换窗口全屏
         controller.toggleWindowFullScreen();
+      }
+    },
+    onPointerMove: (event) {
+      // 左键按住拖动：调节音量
+      if (isDesktop && event.buttons & kPrimaryButton != 0) {
+        controller.onDesktopVolumeDragMove(event.position.dy);
+      }
+    },
+    onPointerUp: (event) {
+      if (isDesktop) {
+        controller.onDesktopVolumeDragEnd();
       }
     },
     onPointerCancel: (event) {
       if (isDesktop) {
-        controller.onDesktopRightCancel();
+        controller.onDesktopVolumeDragEnd();
       }
     },
     onPointerSignal: (event) {
@@ -533,10 +460,7 @@ Widget buildFullControls(
   var padding = MediaQuery.of(videoState.context).padding;
   final isMobile = Platform.isAndroid || Platform.isIOS;
   GlobalKey volumeButtonkey = GlobalKey();
-  return _DragOnlyArea(
-    // 系统全屏下窗口本就不可移动：禁用拖动，彻底避免拖动吞掉双击
-    enabled: !controller.fullScreenState.value,
-    child: Stack(
+  return Stack(
       children: [
         Container(),
         buildAudioModeBackdrop(controller),
@@ -831,7 +755,6 @@ Widget buildFullControls(
         // 排障 HUD（仅开启日志记录时显示）
         buildPlayerDebugHud(controller),
       ],
-    ),
   );
 }
 

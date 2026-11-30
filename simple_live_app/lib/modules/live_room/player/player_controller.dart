@@ -111,29 +111,66 @@ mixin PlayerStateMixin on PlayerMixin {
   /// 悬浮聊天列表滚动控制
   final ScrollController floatingChatScrollController = ScrollController();
 
-  /// 用户是否已向上滚动查看历史：为 true 时新消息不自动滚动到最新
+  /// 用户是否已向上滚动查看历史：为 true 时新消息不打断阅读位置
   var floatingChatDisableAutoScroll = false.obs;
 
-  /// 悬浮聊天滚动监听：离开最新端暂停跟随，回到最新端恢复跟随
+  /// 距列表底部多少像素内仍算「在跟随最新消息」
+  static const double _floatingChatFollowTolerance = 24;
+
+  /// 悬浮聊天滚动监听：离开最新端暂停跟随，回到最新端恢复跟随。
+  /// 列表为正序（最新消息在最底部），因此按「距底部距离」判断：
+  /// 上滚看历史时距底部变大，不会像倒序列表那样被新消息推移内容。
   void onFloatingChatScroll() {
     if (!floatingChatScrollController.hasClients) return;
-    // reverse 列表的最新消息端为 pixels=0，留 20px 容差
-    floatingChatDisableAutoScroll.value =
-        floatingChatScrollController.position.pixels > 20;
+    final position = floatingChatScrollController.position;
+    final reading =
+        position.maxScrollExtent - position.pixels > _floatingChatFollowTolerance;
+    if (reading == floatingChatDisableAutoScroll.value) return;
+    floatingChatDisableAutoScroll.value = reading;
+    if (reading) {
+      // 翻看历史时不自动收起：列表一旦被隐藏，重新挂载会跳回最新消息
+      floatingChatHideTimer?.cancel();
+      floatingChatHideTimer = null;
+    } else {
+      resetFloatingChatHideTimer();
+    }
   }
 
-  /// 悬浮聊天滚动到最新消息（reverse 列表最新端为 0）
-  void floatingChatScrollToLatest() {
-    if (floatingChatDisableAutoScroll.value) return;
-    if (floatingChatScrollController.hasClients) {
-      floatingChatScrollController.jumpTo(0);
-    }
+  /// 悬浮聊天滚动到最新消息（正序列表的最底部）
+  void floatingChatScrollToLatest({bool force = false}) {
+    if (!force && floatingChatDisableAutoScroll.value) return;
+    if (!floatingChatScrollController.hasClients) return;
+    final position = floatingChatScrollController.position;
+    if (position.maxScrollExtent - position.pixels <= 0.5) return;
+    position.jumpTo(position.maxScrollExtent);
+  }
+
+  /// 是否已安排「滚动到最新」的下一帧任务
+  bool _floatingChatScrollTaskPending = false;
+
+  /// 等布局完成后再滚到最新：新消息高度只有布局后才是准确的。
+  /// 懒加载列表的总高度是估算值，一次 jump 常停在最后几条之前，
+  /// 因此连续几帧校正，直到真正贴底（最多 3 帧）。
+  void scheduleFloatingChatScrollToLatest({int attempts = 3}) {
+    if (_floatingChatScrollTaskPending) return;
+    _floatingChatScrollTaskPending = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _floatingChatScrollTaskPending = false;
+      // 用户中途上滚查看历史时不再追赶
+      if (floatingChatDisableAutoScroll.value) return;
+      floatingChatScrollToLatest();
+      if (attempts <= 1) return;
+      // 估算的总高度会在下一帧被修正，继续校正到真正贴底
+      scheduleFloatingChatScrollToLatest(attempts: attempts - 1);
+    });
   }
 
   /// 点击向下箭头：恢复跟随并滚动到最新消息
   void resumeFloatingChatAutoScroll() {
     floatingChatDisableAutoScroll.value = false;
-    floatingChatScrollToLatest();
+    floatingChatScrollToLatest(force: true);
+    // 若还有消息未完成布局，下一帧再对齐（已贴底时是空操作）
+    scheduleFloatingChatScrollToLatest();
   }
 
   /// 竖屏直播是否已自动进入过全屏（每次进入播放页只自动进入一次）
@@ -332,8 +369,14 @@ mixin PlayerStateMixin on PlayerMixin {
 
   void resetFloatingChatHideTimer() {
     floatingChatHideTimer?.cancel();
-    floatingChatHideTimer =
-        Timer(const Duration(seconds: 30), hideFloatingChat);
+    floatingChatHideTimer = Timer(const Duration(seconds: 30), () {
+      // 用户正在上滚翻看历史时保持显示，不要在其眼前把列表收回
+      if (floatingChatDisableAutoScroll.value) {
+        resetFloatingChatHideTimer();
+        return;
+      }
+      hideFloatingChat();
+    });
   }
 
   /// 收到新聊天消息：移动端全屏且弹幕关闭时显示悬浮聊天并重新计时
@@ -353,9 +396,7 @@ mixin PlayerStateMixin on PlayerMixin {
     resetFloatingChatHideTimer();
     // 用户已上滚查看历史时不打断，否则新消息后滚动到最新
     if (!floatingChatDisableAutoScroll.value) {
-      WidgetsBinding.instance.addPostFrameCallback(
-        (_) => floatingChatScrollToLatest(),
-      );
+      scheduleFloatingChatScrollToLatest();
     }
   }
 
@@ -374,6 +415,8 @@ mixin PlayerStateMixin on PlayerMixin {
       floatingChatDisableAutoScroll.value = false;
       floatingChatVisible.value = true;
       resetFloatingChatHideTimer();
+      // 列表首次挂载在最顶部，需要等布局完成后对齐到最新消息
+      scheduleFloatingChatScrollToLatest();
     }
   }
 
@@ -1336,11 +1379,10 @@ mixin PlayerGestureControlMixin
     showGestureTip.value = false;
   }
 
-  // ===== 桌面端：右键上下拖动 / 滚轮调节内部音量 =====
+  // ===== 桌面端：左键上下拖动 / 滚轮调节内部音量 =====
   double? _desktopVolumeDragStartY;
   double? _desktopVolumeDragStartValue;
-  bool _desktopRightPressed = false;
-  bool _desktopVolumeDragged = false;
+  bool _desktopVolumeDragging = false;
   Timer? _desktopVolumeTipTimer;
 
   /// 应用内部音量（0-100）并显示提示
@@ -1359,46 +1401,33 @@ mixin PlayerGestureControlMixin
     });
   }
 
-  /// 右键按下：记录起点，是否切窗口全屏留到抬起时按「是否拖动过」决定
-  void onDesktopRightDown(double y) {
-    _desktopRightPressed = true;
+  /// 左键按下：记录音量拖动起点
+  void onDesktopVolumeDragDown(double y) {
     _desktopVolumeDragStartY = y;
     _desktopVolumeDragStartValue =
         AppSettingsController.instance.playerVolume.value;
-    _desktopVolumeDragged = false;
+    _desktopVolumeDragging = false;
   }
 
-  /// 右键拖动：向上移动增大音量（拖动半个屏幕高度约为满量程）
-  void onDesktopRightMove(double y) {
+  /// 左键拖动：向上移动增大音量（拖动半个屏幕高度约为满量程）
+  void onDesktopVolumeDragMove(double y) {
     final startY = _desktopVolumeDragStartY;
     final startValue = _desktopVolumeDragStartValue;
     if (startY == null || startValue == null) {
       return;
     }
     final dy = startY - y; // 向上为正
-    if (!_desktopVolumeDragged && dy.abs() < 3) {
-      return; // 阈值，避免把单击误判为拖动
+    if (!_desktopVolumeDragging && dy.abs() < 3) {
+      return; // 阈值，避免把单击/双击误判为拖动
     }
-    _desktopVolumeDragged = true;
+    _desktopVolumeDragging = true;
     _applyDesktopVolume(startValue + dy / Get.height * 200);
   }
 
-  /// 右键抬起：返回 true 表示右键纯单击（未拖动），外层据此切换窗口全屏
-  bool onDesktopRightUp() {
-    final wasRight = _desktopRightPressed;
-    final wasDragged = _desktopVolumeDragged;
-    _desktopRightPressed = false;
+  void onDesktopVolumeDragEnd() {
     _desktopVolumeDragStartY = null;
     _desktopVolumeDragStartValue = null;
-    _desktopVolumeDragged = false;
-    return wasRight && !wasDragged;
-  }
-
-  void onDesktopRightCancel() {
-    _desktopRightPressed = false;
-    _desktopVolumeDragStartY = null;
-    _desktopVolumeDragStartValue = null;
-    _desktopVolumeDragged = false;
+    _desktopVolumeDragging = false;
   }
 
   /// 桌面滚轮：向上滚动增大音量（Windows 上向上滚动 scrollDelta.dy 为负）
