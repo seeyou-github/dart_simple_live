@@ -10,8 +10,8 @@ import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
+import 'package:simple_live_app/modules/settings/auto_exit_settings_page.dart';
 import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
-import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/widgets/desktop_refresh_button.dart';
 import 'package:simple_live_app/widgets/follow_user_item.dart';
@@ -93,7 +93,8 @@ Widget buildPlayerTopBar(
           onSelected: (value) {
             switch (value) {
               case 1:
-                Get.toNamed(RoutePath.kSettingsAutoExit);
+                // 定时关闭改为底部弹框，不再跳二级页面
+                showAutoExitSheet(Get.context!);
                 break;
               case 2:
                 showPlayerSettings(controller);
