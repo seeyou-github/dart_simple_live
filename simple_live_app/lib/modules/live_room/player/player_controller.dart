@@ -5,6 +5,7 @@ import 'package:device_info_plus/device_info_plus.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:floating/floating.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -257,6 +258,19 @@ mixin PlayerStateMixin on PlayerMixin {
 
   /// 视频解码轨道是否开启（音频模式下 mpv 会被设为 vid=no）
   bool videoTrackEnabledState = true;
+
+  /// 音频模式是否保留视频轨道（桌面端 = 保留）
+  ///
+  /// 桌面端曾经在进入音频模式时把 mpv 设成 `vid=no`、退出时再设回 `vid=auto`，
+  /// 并主动抖动一次纹理尺寸逼原生侧重建设备。实测这条链路在部分机器上会把
+  /// 视频输出纹理变成「发白/发灰的半透明脏帧」：画面内容还在，但整块被一层
+  /// 白雾盖住，Flutter 侧无法自愈（重新开关轨道有时能恢复、有时不能）。
+  /// 而桌面端「失焦即进入音频模式」又极容易被触发（点一下别的窗口、截图、
+  /// 切任务栏都算失焦），于是白屏出现频率很高。
+  ///
+  /// 结论：桌面端音频模式不再碰视频轨道，也不再抓静帧遮画面——画面照常输出，
+  /// 只在需要时停掉常亮 / 挂起弹幕。省下的那点解码开销不值得换来脏纹理。
+  bool get keepVideoTrackInAudioMode => !Platform.isAndroid && !Platform.isIOS;
 
   /// 播放器状态快照（排障日志用）
   String get playerStateSnapshot =>
@@ -548,8 +562,6 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
   /// 释放一些系统状态
   Future resetSystem() async {
     _pipSubscription?.cancel();
-    _videoOutputRefreshTimer?.cancel();
-    _videoOutputRefreshTimer = null;
     //pip.dispose();
     await SystemChrome.setEnabledSystemUIMode(
       SystemUiMode.edgeToEdge,
@@ -614,10 +626,15 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     _audioTransitioning = true;
     pLog("enterAudioMode(开始)", "manual=$manual $playerStateSnapshot");
     try {
-      // 抓帧必须在关闭视频解码之前：之后再截就只有黑屏了（仅桌面端）
-      _frozenFrameTimer?.cancel();
-      _frozenFrameTimer = null;
-      await captureFrozenFrame();
+      if (keepVideoTrackInAudioMode) {
+        // 桌面端：不关视频轨道、不抓静帧（画面继续实时输出，不产生脏纹理）
+        pLog("enterAudioMode(桌面端: 保留视频轨道, 不抓静帧)");
+      } else {
+        // 抓帧必须在关闭视频解码之前：之后再截就只有黑屏了
+        _frozenFrameTimer?.cancel();
+        _frozenFrameTimer = null;
+        await captureFrozenFrame();
+      }
       audioMode.value = true;
       _frozenFrameHoldUntil = null;
       hideFloatingChat();
@@ -628,7 +645,9 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
       } catch (e) {
         Log.logPrint(e);
       }
-      await setVideoTrackEnabled(false);
+      if (!keepVideoTrackInAudioMode) {
+        await setVideoTrackEnabled(false);
+      }
       await startAudioNotification();
       pLog("enterAudioMode(完成)", playerStateSnapshot);
     } finally {
@@ -649,7 +668,13 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
     pLog("exitAudioMode(开始)", "manual=$manual $playerStateSnapshot");
     audioMode.value = false;
     audioModeManual = false;
-    await setVideoTrackEnabled(true);
+    if (keepVideoTrackInAudioMode) {
+      // 桌面端进入时没有关过轨道：这里什么都不做，避免
+      // vid=auto + 纹理抖动把视频输出重新初始化成脏纹理
+      pLog("exitAudioMode(桌面端: 视频轨道从未关闭, 跳过恢复)");
+    } else {
+      await setVideoTrackEnabled(true);
+    }
     if (player.state.playing) {
       await WakelockPlus.enable();
     }
@@ -789,45 +814,43 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
   }
 
   /// 开关视频解码轨道：关闭后不再解码、不再产生画面，CPU / GPU 占用大幅下降
+  ///
+  /// 注意：桌面端音频模式已经不再调用它（见 [keepVideoTrackInAudioMode]）。
+  /// 每次切换都会让 mpv 重建视频输出链路，恢复后纹理有可能停留在
+  /// 「发白/发灰的脏帧」上，能用就别用。
   Future<void> setVideoTrackEnabled(bool enabled) async {
+    if (videoTrackEnabledState == enabled) {
+      pLog("setVideoTrackEnabled(跳过:已是目标状态)", "enabled=$enabled");
+      return;
+    }
     videoTrackEnabledState = enabled;
     try {
       if (player.platform is NativePlayer) {
         await (player.platform as NativePlayer)
             .setProperty('vid', enabled ? 'auto' : 'no');
-        pLog("setVideoTrackEnabled", "enabled=$enabled");
+        pLog(
+          "setVideoTrackEnabled",
+          "enabled=$enabled $playerStateSnapshot "
+              "size=${player.state.width}x${player.state.height}",
+        );
       }
     } catch (e) {
       Log.logPrint(e);
     }
-    // 恢复视频轨道后 mpv 会重建视频输出链路，但 media_kit 注册的纹理
-    // 只有在「尺寸变化」时才会重建；尺寸没变就一直是 vid=no 之前那张
-    // 已经失效的表面，表现为整块发白/发灰的脏画面（全屏时最明显）。
-    // 这里主动抖动一次尺寸，逼原生侧重新分配渲染表面与纹理。
+    // 这里曾经在恢复轨道后自动「抖动」一次纹理尺寸（w+2 → w）逼原生侧重建。
+    // 实测抖动会在 300ms 内连续两次重建渲染表面，新纹理还来不及被新帧填满，
+    // 整块画面就会被一张未初始化/半透明的脏纹理占住（白屏的主要来源之一）。
+    // 因此不再自动抖动：需要时用 refreshVideoOutputManually() 手动重建一次。
     if (enabled) {
-      _scheduleVideoOutputRefresh("vid=auto");
+      pLog("setVideoTrackEnabled(恢复后不自动抖动纹理)", videoOutputSnapshot);
     }
   }
 
-  /// 重建视频输出的定时器（多次触发只保留最后一次）
-  Timer? _videoOutputRefreshTimer;
-
-  /// 主动刷新视频输出纹理
+  /// 主动重建一次视频输出（应急用，不再自动触发）
   ///
   /// 原生侧 `CheckAndResize` 只在视频尺寸变化时才重建纹理，
   /// 所以直接用当前尺寸调用 setSize 是空操作：先 +2 再还原，
   /// 让原生侧真正走一次 Resize（不闪黑，因为尺寸几乎不变）。
-  void _scheduleVideoOutputRefresh(String reason) {
-    if (Platform.isAndroid || Platform.isIOS) {
-      return;
-    }
-    _videoOutputRefreshTimer?.cancel();
-    _videoOutputRefreshTimer = Timer(const Duration(milliseconds: 300), () {
-      _videoOutputRefreshTimer = null;
-      _refreshVideoOutput(reason);
-    });
-  }
-
   Future<void> _refreshVideoOutput(String reason, {int attempt = 0}) async {
     if (Platform.isAndroid || Platform.isIOS) {
       return;
@@ -846,15 +869,18 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
         }
         return;
       }
+      pLog("视频输出重建(开始)", "$reason size=$width x $height "
+          "$videoOutputSnapshot");
       await platform.setSize(width: width + 2, height: height + 2);
       await Future.delayed(const Duration(milliseconds: 120));
       await platform.setSize(width: width, height: height);
       pLog(
-        "视频输出已重建",
+        "视频输出重建(完成)",
         "$reason size=$width x $height $videoOutputSnapshot",
       );
     } catch (e) {
       Log.logPrint(e);
+      pLog("视频输出重建(失败)", "$reason attempt=$attempt $e");
     }
   }
 
@@ -1403,6 +1429,77 @@ mixin PlayerGestureControlMixin
     });
   }
 
+  // ===== 桌面端：原始指针级双击识别 =====
+  //
+  // 为什么不用 GestureDetector.onDoubleTap：
+  // 播放器区域的命中链上叠了很多层（弹幕画布、透明手势层、控件栏、
+  // AnimatedPositioned 动画），双击识别器要靠手势竞技场裁决，任何一层
+  // 抢先 accept 都会让双击直接失效，而且 Dart 侧连回调都收不到（日志里
+  // 完全没有「双击(触发)」记录）。这里直接在 Listener 的原始指针事件里
+  // 自己判「两次左键按下在 320ms / 8px 内」，不参与竞技场，必中。
+  DateTime? _lastDesktopClickTime;
+  Offset? _lastDesktopClickPosition;
+
+  /// 双击判定间隔
+  static const Duration _desktopDoubleClickInterval =
+      Duration(milliseconds: 320);
+
+  /// 双击判定允许的位置误差（逻辑像素）
+  static const double _desktopDoubleClickSlop = 8;
+
+  /// 桌面端指针按下统一入口（播放器最外层 Listener 调用）
+  ///
+  /// 优先级：双击（切全屏）> 右键（切窗口全屏）> 左键（记录音量拖动起点）
+  /// [allowDoubleClick] 为 false 时不参与双击判定（例如按在控件栏的按钮区），
+  /// 但仍会正常记录音量拖动起点。
+  void onDesktopPointerDown(
+    int buttons,
+    Offset position, {
+    bool allowDoubleClick = true,
+  }) {
+    final isPrimary = buttons & kPrimaryButton != 0;
+    final isSecondary = buttons & kSecondaryButton != 0;
+    final now = DateTime.now();
+    final lastTime = _lastDesktopClickTime;
+    final lastPosition = _lastDesktopClickPosition;
+    var gapMs = -1;
+    var deltaPx = -1.0;
+    var isDoubleClick = false;
+    if (allowDoubleClick && isPrimary && lastTime != null && lastPosition != null) {
+      gapMs = now.difference(lastTime).inMilliseconds;
+      deltaPx = (position - lastPosition).distance;
+      isDoubleClick = gapMs <= _desktopDoubleClickInterval.inMilliseconds &&
+          deltaPx <= _desktopDoubleClickSlop;
+    }
+    pLog(
+      "桌面指针按下",
+      "buttons=$buttons primary=$isPrimary secondary=$isSecondary "
+          "pos=(${position.dx.toStringAsFixed(0)},"
+          "${position.dy.toStringAsFixed(0)}) "
+          "gapMs=$gapMs deltaPx=${deltaPx.toStringAsFixed(1)} "
+          "allowDouble=$allowDoubleClick double=$isDoubleClick "
+          "$playerStateSnapshot",
+    );
+    if (isDoubleClick) {
+      _lastDesktopClickTime = null;
+      _lastDesktopClickPosition = null;
+      // 双击不该顺带改音量：清掉拖动起点
+      onDesktopVolumeDragEnd();
+      pLog("双击(原始指针识别)", playerStateSnapshot);
+      _toggleFullScreenByDoubleTap();
+      return;
+    }
+    if (isPrimary) {
+      _lastDesktopClickTime = now;
+      _lastDesktopClickPosition = position;
+      onDesktopVolumeDragDown(position.dy);
+    } else if (isSecondary) {
+      _lastDesktopClickTime = null;
+      _lastDesktopClickPosition = null;
+      toggleWindowFullScreen();
+    }
+  }
+
   /// 左键按下：记录音量拖动起点
   void onDesktopVolumeDragDown(double y) {
     _desktopVolumeDragStartY = y;
@@ -1419,14 +1516,29 @@ mixin PlayerGestureControlMixin
       return;
     }
     final dy = startY - y; // 向上为正
-    if (!_desktopVolumeDragging && dy.abs() < 3) {
-      return; // 阈值，避免把单击/双击误判为拖动
+    if (!_desktopVolumeDragging && dy.abs() < 6) {
+      // 阈值放大到 6px：鼠标点一下时的抖动（1~4px）不该改音量，
+      // 否则单击/双击时音量会被悄悄改掉
+      return;
+    }
+    if (!_desktopVolumeDragging) {
+      pLog(
+        "音量拖动(开始)",
+        "startY=${startY.toStringAsFixed(1)} y=${y.toStringAsFixed(1)} "
+            "dy=${dy.toStringAsFixed(1)} base=${startValue.toStringAsFixed(0)}",
+      );
     }
     _desktopVolumeDragging = true;
     _applyDesktopVolume(startValue + dy / Get.height * 200);
   }
 
   void onDesktopVolumeDragEnd() {
+    if (_desktopVolumeDragging) {
+      pLog(
+        "音量拖动(结束)",
+        "volume=${AppSettingsController.instance.playerVolume.value.toStringAsFixed(0)}",
+      );
+    }
     _desktopVolumeDragStartY = null;
     _desktopVolumeDragStartValue = null;
     _desktopVolumeDragging = false;
@@ -1454,7 +1566,48 @@ class PlayerController extends BaseController
     floatingChatScrollController.addListener(onFloatingChatScroll);
     //设置音量
     player.setVolume(AppSettingsController.instance.playerVolume.value);
+    observeVideoOutput();
     super.onInit();
+  }
+
+  // ===== 视频输出（纹理）变化观测 =====
+  //
+  // 白屏排查的核心证据：Flutter 侧到底在画哪个纹理、纹理的绘制尺寸是多少。
+  // 纹理 id / rect 只在原生侧重建设备时变化，量很小，可以放心常驻监听。
+  int? _loggedTextureId;
+  Rect? _loggedTextureRect;
+  bool _videoOutputObserverAttached = false;
+
+  void observeVideoOutput() {
+    if (Platform.isAndroid || Platform.isIOS || _videoOutputObserverAttached) {
+      return;
+    }
+    _videoOutputObserverAttached = true;
+    videoController.id.addListener(_onTextureIdChanged);
+    videoController.rect.addListener(_onTextureRectChanged);
+    _logVideoOutputChange("初始化");
+  }
+
+  void _onTextureIdChanged() => _logVideoOutputChange("纹理id");
+
+  void _onTextureRectChanged() => _logVideoOutputChange("绘制尺寸");
+
+  void _logVideoOutputChange(String source) {
+    final id = videoController.id.value;
+    final rect = videoController.rect.value;
+    if (id == _loggedTextureId && rect == _loggedTextureRect) {
+      return;
+    }
+    final wasNull = _loggedTextureId;
+    _loggedTextureId = id;
+    _loggedTextureRect = rect;
+    final detail = "tex=$id rect=$rect prevTex=$wasNull "
+        "decode=${player.state.width}x${player.state.height} "
+        "vp=${player.state.videoParams} $playerStateSnapshot";
+    // 监听回调可能落在 build 期间，日志会写进 RxList，延后到本帧结束再记
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      pLog("视频输出变化($source)", detail);
+    });
   }
 
   StreamSubscription<String>? _errorSubscription;
@@ -1463,6 +1616,7 @@ class PlayerController extends BaseController
   StreamSubscription? _heightSubscription;
   StreamSubscription? _logSubscription;
   StreamSubscription? _playingSubscription;
+  StreamSubscription? _videoParamsSubscription;
 
   void initStream() {
     _errorSubscription = player.stream.error.listen((event) {
@@ -1514,6 +1668,17 @@ class PlayerController extends BaseController
           (player.state.height ?? 9) > (player.state.width ?? 16);
       checkAutoFullScreenForVerticalVideo();
     });
+    // 视频参数（像素格式 / hwdec / 色彩信息）变化：白屏时如果这里紧跟着
+    // 发生切换，基本就锁定是解码/输出格式变了（例如 d3d11va → 软解）
+    _videoParamsSubscription = player.stream.videoParams.listen((event) {
+      if (Platform.isAndroid || Platform.isIOS) {
+        return;
+      }
+      final detail = "vp=$event $playerStateSnapshot";
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        pLog("视频参数变化", detail);
+      });
+    });
   }
 
   void disposeStream() {
@@ -1524,6 +1689,13 @@ class PlayerController extends BaseController
     _logSubscription?.cancel();
     _pipSubscription?.cancel();
     _playingSubscription?.cancel();
+    _videoParamsSubscription?.cancel();
+
+    if (_videoOutputObserverAttached) {
+      videoController.id.removeListener(_onTextureIdChanged);
+      videoController.rect.removeListener(_onTextureRectChanged);
+      _videoOutputObserverAttached = false;
+    }
   }
 
   void mediaEnd() {

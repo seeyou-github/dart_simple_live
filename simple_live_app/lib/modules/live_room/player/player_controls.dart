@@ -226,7 +226,14 @@ Widget _buildFloatingChatList(LiveRoomController controller) {
 /// - 桌面端：显示进入音频模式前的最后一帧静帧，避免整块黑屏；
 /// - 抓不到静帧（移动端 / 未出帧）：退回黑底 + 图标 + 房间信息提示，
 ///   说明当前是"只听声音"，避免误以为卡住。
+///
+/// 注意：桌面端音频模式已经改为「保留视频轨道」（见
+/// [LiveRoomController.keepVideoTrackInAudioMode]），画面本身就是实时的，
+/// 再盖一层静帧/黑底会让画面定格甚至整块被遮住，所以桌面端直接不画。
 Widget buildAudioModeBackdrop(LiveRoomController controller) {
+  if (controller.keepVideoTrackInAudioMode) {
+    return const SizedBox.shrink();
+  }
   return Positioned.fill(
     child: Obx(
       () {
@@ -360,35 +367,52 @@ Widget buildAudioModeButton(LiveRoomController controller) {
 /// 播放器排障 HUD：仅在开启「设置 - 其他 - 日志记录」时显示
 ///
 /// 全屏白层 / 双击失效这类问题必须先确认「当时的真实状态」：
-/// F=系统全屏 W=窗口全屏 A=音频模式 V=视频轨道 S=静帧大小 M=手动音频模式。
+/// F=系统全屏 W=窗口全屏 A=音频模式 V=视频轨道 S=静帧大小 M=手动音频模式
+/// D=解码尺寸 T=纹理是否有效 R=原生上报的纹理绘制尺寸。
+/// 白屏时如果 R 与 D 不一致（或为 0x0 / 1x1），就是纹理被重建坏了。
 Widget buildPlayerDebugHud(LiveRoomController controller) {
   return Obx(() {
     if (!AppSettingsController.instance.logEnable.value) {
       return const SizedBox.shrink();
     }
-    final text = 'F${controller.fullScreenState.value ? 1 : 0}'
-        ' W${controller.windowFullScreenState.value ? 1 : 0}'
-        ' A${controller.audioMode.value ? 1 : 0}'
-        ' V${controller.videoTrackEnabledState ? 1 : 0}'
-        ' S${(controller.frozenFrame.value?.length ?? 0) ~/ 1024}K'
-        ' ${controller.audioModeManual ? "M" : "-"}';
     return Positioned(
       left: 8,
       top: 8,
       child: IgnorePointer(
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-          decoration: BoxDecoration(
-            color: Colors.red.withAlpha(160),
-            borderRadius: BorderRadius.circular(4),
-          ),
-          child: Text(
-            text,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 11,
-            ),
-          ),
+        child: AnimatedBuilder(
+          animation: Listenable.merge([
+            controller.videoController.id,
+            controller.videoController.rect,
+          ]),
+          builder: (_, __) {
+            final textureId = controller.videoController.id.value;
+            final rect = controller.videoController.rect.value;
+            final decodeWidth = controller.player.state.width;
+            final decodeHeight = controller.player.state.height;
+            final text = 'F${controller.fullScreenState.value ? 1 : 0}'
+                ' W${controller.windowFullScreenState.value ? 1 : 0}'
+                ' A${controller.audioMode.value ? 1 : 0}'
+                ' V${controller.videoTrackEnabledState ? 1 : 0}'
+                ' S${(controller.frozenFrame.value?.length ?? 0) ~/ 1024}K'
+                ' ${controller.audioModeManual ? "M" : "-"}'
+                ' D${decodeWidth ?? "-"}x${decodeHeight ?? "-"}'
+                ' T${textureId == null ? "-" : "ok"}'
+                ' R${rect == null ? "-" : "${rect.width.toInt()}x${rect.height.toInt()}"}';
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.red.withAlpha(160),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                text,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 11,
+                ),
+              ),
+            );
+          },
         ),
       ),
     );
@@ -400,21 +424,30 @@ Widget playerControls(
   LiveRoomController controller,
 ) {
   final isDesktop = !Platform.isAndroid && !Platform.isIOS;
+  final mediaQuery = MediaQuery.of(videoState.context);
+  // 控件栏显示时，顶部/底部那两条区域是按钮区：那里的双击交给按钮自己，
+  // 不再当成「双击视频区切全屏」，避免双击控件栏按钮时顺带切了全屏
+  final controlBarTop = 48 + mediaQuery.padding.top;
+  final controlBarBottom =
+      mediaQuery.size.height - 80 - mediaQuery.padding.bottom;
   // 桌面端：鼠标在播放器任意位置移动（包括控件栏本身）都显示控件栏，
   // 覆盖默认播放、系统全屏、窗口全屏三种模式
   return Listener(
-    // 左键拖动调音量 / 右键单击切窗口全屏，统一在最外层处理，避免被浮层拦截
+    // 左键拖动调音量 / 双击切全屏 / 右键切窗口全屏，统一在最外层处理，
+    // 避免被浮层拦截。双击在 controller 里按原始指针自己判（不走手势竞技场），
+    // 因为播放器上叠了弹幕画布、透明手势层等多层命中区，双击识别器经常被挤掉。
     onPointerDown: (event) {
       if (!isDesktop) {
         return;
       }
-      if (event.buttons & kPrimaryButton != 0) {
-        // 左键按下：记录音量拖动起点
-        controller.onDesktopVolumeDragDown(event.position.dy);
-      } else if (event.buttons & kSecondaryButton != 0) {
-        // 右键单击：切换窗口全屏
-        controller.toggleWindowFullScreen();
-      }
+      final y = event.position.dy;
+      final inControlBar = controller.showControlsState.value &&
+          (y < controlBarTop || y > controlBarBottom);
+      controller.onDesktopPointerDown(
+        event.buttons,
+        event.position,
+        allowDoubleClick: !inControlBar,
+      );
     },
     onPointerMove: (event) {
       // 左键按住拖动：调节音量
@@ -486,7 +519,10 @@ Widget buildFullControls(
         Positioned.fill(
           child: GestureDetector(
             onTap: controller.onTap,
-            onDoubleTapDown: controller.onDoubleTap,
+            // 桌面端双击由最外层 Listener 按原始指针识别（见
+            // PlayerGestureControlMixin.onDesktopPointerDown）：
+            // 这里再挂一个双击识别器会和它重复触发，也容易被浮层挤掉。
+            onDoubleTapDown: isMobile ? controller.onDoubleTap : null,
             // 右键由 playerControls 外层 Listener 统一处理
             // 竖向拖动（调亮度/音量）只属于移动端。桌面端挂着它会让
             // 鼠标 1 像素的抖动就把双击判定抢走（鼠标 pan 阈值只有 1px），
@@ -825,7 +861,8 @@ Widget buildControls(
       Positioned.fill(
         child: GestureDetector(
           onTap: controller.onTap,
-          onDoubleTapDown: controller.onDoubleTap,
+          // 桌面端双击由最外层 Listener 按原始指针识别
+          onDoubleTapDown: isMobile ? controller.onDoubleTap : null,
           // 右键由 playerControls 外层 Listener 统一处理
           // 竖向调节（亮度/音量）仅移动端：桌面端会抢走鼠标双击
           onVerticalDragStart:
