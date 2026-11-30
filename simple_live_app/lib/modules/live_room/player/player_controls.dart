@@ -342,6 +342,7 @@ Widget buildFullControls(
   LiveRoomController controller,
 ) {
   var padding = MediaQuery.of(videoState.context).padding;
+  final isMobile = Platform.isAndroid || Platform.isIOS;
   GlobalKey volumeButtonkey = GlobalKey();
   return DragToMoveArea(
     child: Stack(
@@ -522,16 +523,20 @@ Widget buildFullControls(
                       color: Colors.white,
                     ),
                   ),
-                  Obx(
-                    () => Padding(
-                      padding: const EdgeInsets.only(left: 8.0),
-                      child: Text(
-                        controller.liveDuration.value,
-                        style:
-                            const TextStyle(fontSize: 14, color: Colors.white),
+                  // 移动端全屏底栏同样不显示播放时长
+                  if (!isMobile)
+                    Obx(
+                      () => Padding(
+                        padding: const EdgeInsets.only(left: 8.0),
+                        child: Text(
+                          controller.liveDuration.value,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            color: Colors.white,
+                          ),
+                        ),
                       ),
                     ),
-                  ),
                   const Expanded(child: Center()),
                   Visibility(
                     visible: !Platform.isAndroid && !Platform.isIOS,
