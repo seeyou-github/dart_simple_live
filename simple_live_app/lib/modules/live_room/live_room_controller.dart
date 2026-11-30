@@ -153,9 +153,22 @@ class LiveRoomController extends PlayerController
   var liveDuration = "00:00:00".obs;
   Timer? _liveDurationTimer;
 
+  /// 音频模式 → 弹幕/聊天挂起的联动监听
+  Worker? _audioModeWorker;
+
   @override
   void onInit() {
     WidgetsBinding.instance.addObserver(this);
+    // 音频模式（自动失焦 / 最小化 / 手动）统一挂起弹幕连接与聊天加载：
+    // 进入即断开直播弹幕 WebSocket（各站点 stop() 里会 close 连接并把
+    // onMessage 置空），退出再重新连接，避免后台白跑 JS 解析与画布重绘。
+    // 放在这里而不是 enterAudioMode 里，是因为进入音频模式的入口有多处
+    // （失焦、最小化、播放器菜单），弹出/恢复都要对称处理。
+    _audioModeWorker?.dispose();
+    _audioModeWorker = ever(audioMode, (value) {
+      pLog("音频模式(弹幕/聊天${value ? "挂起" : "恢复"})", playerStateSnapshot);
+      applyRoomActivityState();
+    });
     // 桌面端：最小化 / 失去焦点时进入音频模式，恢复时退出
     if (!Platform.isAndroid && !Platform.isIOS) {
       windowManager.addListener(this);
@@ -1544,6 +1557,8 @@ ${stack ?? "无堆栈"}''');
     stopAudioNotification();
     scrollController.removeListener(scrollListener);
     _chatMessagesSubscription?.cancel();
+    _audioModeWorker?.dispose();
+    _audioModeWorker = null;
     autoExitTimer?.cancel();
     if (AppSettingsController.instance.onAutoExitTimeout ==
         _handleAutoExitTimeout) {

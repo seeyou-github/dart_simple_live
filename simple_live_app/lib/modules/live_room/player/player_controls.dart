@@ -223,16 +223,60 @@ Widget _buildFloatingChatList(LiveRoomController controller) {
 /// 音频模式下的画面占位
 ///
 /// 音频模式会关闭视频解码（mpv `vid=no`），画面不再刷新：
-/// - 桌面端：显示进入音频模式前的最后一帧静帧，避免整块黑屏；
+/// - 桌面端：不抓帧、不显示最后一帧，直接铺不透明黑底 + 音频模式提示。
+///   桌面端音频模式下视频轨道仍在解码（见
+///   [LiveRoomController.keepVideoTrackInAudioMode]），离开窗口是为了省
+///   弹幕/聊天/界面重绘的开销，而不是省解码，所以这里只需要把画面盖住，
+///   绝不显示静帧：静帧会在恢复瞬间与新画面打架，也会掩盖真实渲染状态。
 /// - 抓不到静帧（移动端 / 未出帧）：退回黑底 + 图标 + 房间信息提示，
 ///   说明当前是"只听声音"，避免误以为卡住。
-///
-/// 注意：桌面端音频模式已经改为「保留视频轨道」（见
-/// [LiveRoomController.keepVideoTrackInAudioMode]），画面本身就是实时的，
-/// 再盖一层静帧/黑底会让画面定格甚至整块被遮住，所以桌面端直接不画。
 Widget buildAudioModeBackdrop(LiveRoomController controller) {
   if (controller.keepVideoTrackInAudioMode) {
-    return const SizedBox.shrink();
+    return Positioned.fill(
+      child: Obx(() {
+        if (!controller.audioMode.value) {
+          return const SizedBox.shrink();
+        }
+        return IgnorePointer(
+          child: ColoredBox(
+            color: Colors.black,
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Remix.music_2_line,
+                    size: 44,
+                    color: Colors.white24,
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    "音频模式 · 仅播放声音",
+                    style: TextStyle(color: Colors.white54, fontSize: 13),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    controller.detail.value?.title ?? "",
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white24,
+                      fontSize: 11,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    "窗口回到前台自动恢复画面",
+                    style: TextStyle(color: Colors.white24, fontSize: 10),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      }),
+    );
   }
   return Positioned.fill(
     child: Obx(
