@@ -1335,6 +1335,78 @@ mixin PlayerGestureControlMixin
     leftVerticalDrag = false;
     showGestureTip.value = false;
   }
+
+  // ===== 桌面端：右键上下拖动 / 滚轮调节内部音量 =====
+  double? _desktopVolumeDragStartY;
+  double? _desktopVolumeDragStartValue;
+  bool _desktopRightPressed = false;
+  bool _desktopVolumeDragged = false;
+  Timer? _desktopVolumeTipTimer;
+
+  /// 应用内部音量（0-100）并显示提示
+  void _applyDesktopVolume(double value) {
+    var v = value.clamp(0.0, 100.0).round().toDouble();
+    final settings = AppSettingsController.instance;
+    if (v != settings.playerVolume.value) {
+      player.setVolume(v);
+      settings.setPlayerVolume(v);
+    }
+    gestureTipText.value = "音量 ${v.toInt()}%";
+    showGestureTip.value = true;
+    _desktopVolumeTipTimer?.cancel();
+    _desktopVolumeTipTimer = Timer(const Duration(milliseconds: 1200), () {
+      showGestureTip.value = false;
+    });
+  }
+
+  /// 右键按下：记录起点，是否切窗口全屏留到抬起时按「是否拖动过」决定
+  void onDesktopRightDown(double y) {
+    _desktopRightPressed = true;
+    _desktopVolumeDragStartY = y;
+    _desktopVolumeDragStartValue =
+        AppSettingsController.instance.playerVolume.value;
+    _desktopVolumeDragged = false;
+  }
+
+  /// 右键拖动：向上移动增大音量（拖动半个屏幕高度约为满量程）
+  void onDesktopRightMove(double y) {
+    final startY = _desktopVolumeDragStartY;
+    final startValue = _desktopVolumeDragStartValue;
+    if (startY == null || startValue == null) {
+      return;
+    }
+    final dy = startY - y; // 向上为正
+    if (!_desktopVolumeDragged && dy.abs() < 3) {
+      return; // 阈值，避免把单击误判为拖动
+    }
+    _desktopVolumeDragged = true;
+    _applyDesktopVolume(startValue + dy / Get.height * 200);
+  }
+
+  /// 右键抬起：返回 true 表示右键纯单击（未拖动），外层据此切换窗口全屏
+  bool onDesktopRightUp() {
+    final wasRight = _desktopRightPressed;
+    final wasDragged = _desktopVolumeDragged;
+    _desktopRightPressed = false;
+    _desktopVolumeDragStartY = null;
+    _desktopVolumeDragStartValue = null;
+    _desktopVolumeDragged = false;
+    return wasRight && !wasDragged;
+  }
+
+  void onDesktopRightCancel() {
+    _desktopRightPressed = false;
+    _desktopVolumeDragStartY = null;
+    _desktopVolumeDragStartValue = null;
+    _desktopVolumeDragged = false;
+  }
+
+  /// 桌面滚轮：向上滚动增大音量（Windows 上向上滚动 scrollDelta.dy 为负）
+  void onDesktopWheel(double scrollDelta) {
+    _applyDesktopVolume(
+      AppSettingsController.instance.playerVolume.value - scrollDelta / 8,
+    );
+  }
 }
 
 class PlayerController extends BaseController

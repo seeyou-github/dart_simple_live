@@ -475,13 +475,42 @@ Widget playerControls(
   VideoState videoState,
   LiveRoomController controller,
 ) {
+  final isDesktop = !Platform.isAndroid && !Platform.isIOS;
   // 桌面端：鼠标在播放器任意位置移动（包括控件栏本身）都显示控件栏，
   // 覆盖默认播放、系统全屏、窗口全屏三种模式
   return Listener(
-    // 右键统一在最外层处理，避免被控件栏/浮层拦截导致窗口全屏无法退出
+    // 右键/滚轮统一在最外层处理，避免被控件栏/浮层拦截
     onPointerDown: (event) {
-      if (event.buttons & kSecondaryButton != 0) {
+      if (!isDesktop || event.buttons & kSecondaryButton == 0) {
+        return;
+      }
+      // 按下先记录起点；是「拖动调音量」还是「单击切窗口全屏」到抬起时再判定
+      controller.onDesktopRightDown(event.position.dy);
+    },
+    onPointerMove: (event) {
+      if (!isDesktop || event.buttons & kSecondaryButton == 0) {
+        return;
+      }
+      controller.onDesktopRightMove(event.position.dy);
+    },
+    onPointerUp: (event) {
+      if (!isDesktop) {
+        return;
+      }
+      // 由控制器按按下记录判定：右键纯单击才切换窗口全屏
+      if (controller.onDesktopRightUp()) {
         controller.toggleWindowFullScreen();
+      }
+    },
+    onPointerCancel: (event) {
+      if (isDesktop) {
+        controller.onDesktopRightCancel();
+      }
+    },
+    onPointerSignal: (event) {
+      // 桌面端滚轮调节内部音量
+      if (isDesktop && event is PointerScrollEvent) {
+        controller.onDesktopWheel(event.scrollDelta.dy);
       }
     },
     child: MouseRegion(
