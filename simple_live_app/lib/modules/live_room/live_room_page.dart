@@ -238,34 +238,7 @@ class LiveRoomPage extends GetView<LiveRoomController> {
     // Video 内部那层 fill 只有在拿到纹理/rect 之后才真正铺开，视频还没出帧、
     // 刚切清晰度、或未开播时都会露出下层背景。桌面端页面背景跟随系统主题，
     // 亮色主题下是纯白 —— 这就是"整块视频被洗白 / 未开播窗口全屏一片白"的来源。
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        _logPlayerLayout(constraints);
-        return _buildMediaPlayerBody(boxFit, aspectRatio);
-      },
-    );
-  }
-
-  /// 记录播放器布局尺寸（只在变化时打点）
-  ///
-  /// 白屏排查必须知道"播放器到底被布局成了多大"：如果它和窗口客户区不一致，
-  /// 露出来的就是窗口/主题背景；如果它是 0x0，那 Video 根本不会画。
-  void _logPlayerLayout(BoxConstraints constraints) {
-    if (constraints.maxWidth == controller.loggedPlayerWidth &&
-        constraints.maxHeight == controller.loggedPlayerHeight) {
-      return;
-    }
-    final first = controller.loggedPlayerWidth == null;
-    controller.loggedPlayerWidth = constraints.maxWidth;
-    controller.loggedPlayerHeight = constraints.maxHeight;
-    final detail = "size=${constraints.maxWidth.toStringAsFixed(1)}x"
-        "${constraints.maxHeight.toStringAsFixed(1)} "
-        "min=${constraints.minWidth.toStringAsFixed(1)}x"
-        "${constraints.minHeight.toStringAsFixed(1)} first=$first "
-        "${controller.playerStateSnapshot}";
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      controller.pLog("播放器布局", detail);
-    });
+    return _buildMediaPlayerBody(boxFit, aspectRatio);
   }
 
   Widget _buildMediaPlayerBody(BoxFit boxFit, double? aspectRatio) {

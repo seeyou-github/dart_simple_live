@@ -166,7 +166,6 @@ class LiveRoomController extends PlayerController
     // （失焦、最小化、播放器菜单），弹出/恢复都要对称处理。
     _audioModeWorker?.dispose();
     _audioModeWorker = ever(audioMode, (value) {
-      pLog("音频模式(弹幕/聊天${value ? "挂起" : "恢复"})", playerStateSnapshot);
       applyRoomActivityState();
     });
     // 桌面端：最小化 / 失去焦点时进入音频模式，恢复时退出
@@ -1484,7 +1483,6 @@ ${stack ?? "无堆栈"}''');
   /// 桌面端：最小化
   @override
   void onWindowMinimize() {
-    pLog("onWindowMinimize", playerStateSnapshot);
     isBackground = true;
     applyRoomActivityState();
     scheduleAutoAudioMode();
@@ -1493,15 +1491,12 @@ ${stack ?? "无堆栈"}''');
   /// 桌面端：从最小化还原
   @override
   void onWindowRestore() {
-    pLog("onWindowRestore", playerStateSnapshot);
     _confirmWindowForeground();
   }
 
   /// 桌面端：窗口失去焦点
   @override
   void onWindowBlur() {
-    pLog("onWindowBlur", playerStateSnapshot);
-    logRenderEnvironment("onWindowBlur");
     isBackground = true;
     applyRoomActivityState();
     scheduleAutoAudioMode();
@@ -1510,8 +1505,6 @@ ${stack ?? "无堆栈"}''');
   /// 桌面端：窗口重新获得焦点
   @override
   void onWindowFocus() {
-    pLog("onWindowFocus", playerStateSnapshot);
-    logRenderEnvironment("onWindowFocus");
     _confirmWindowForeground();
   }
 

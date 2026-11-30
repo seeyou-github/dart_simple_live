@@ -225,10 +225,7 @@ Widget _buildFloatingChatList(LiveRoomController controller) {
 /// 移动端：关闭了视频解码，所以提示"已暂停画面解码"；
 /// 桌面端：视频轨道仍在解码（避免 vid 切换重建纹理导致白屏），
 /// 只是不显示画面，所以提示"已隐藏画面"，不谎报省了解码。
-Widget buildAudioModePlaceholder(
-  LiveRoomController controller, {
-  required String hint,
-}) {
+Widget buildAudioModePlaceholder(LiveRoomController controller) {
   return Container(
     color: Colors.black,
     alignment: Alignment.center,
@@ -260,10 +257,10 @@ Widget buildAudioModePlaceholder(
             ),
           ),
           AppStyle.vGap4,
-          Text(
-            hint,
+          const Text(
+            "已暂停画面解码，仅播放声音",
             textAlign: TextAlign.center,
-            style: const TextStyle(color: Colors.white38, fontSize: 12),
+            style: TextStyle(color: Colors.white38, fontSize: 12),
           ),
         ],
       ),
@@ -274,25 +271,19 @@ Widget buildAudioModePlaceholder(
 /// 音频模式下的画面占位
 ///
 /// 音频模式会关闭视频解码（mpv `vid=no`），画面不再刷新：
-/// - 桌面端：不抓帧、不显示最后一帧，直接铺不透明黑底 + 音频模式提示。
-///   桌面端音频模式下视频轨道仍在解码（见
-///   [LiveRoomController.keepVideoTrackInAudioMode]），离开窗口是为了省
-///   弹幕/聊天/界面重绘的开销，而不是省解码，所以这里只需要把画面盖住，
-///   绝不显示静帧：静帧会在恢复瞬间与新画面打架，也会掩盖真实渲染状态。
-/// - 抓不到静帧（移动端 / 未出帧）：退回黑底 + 图标 + 房间信息提示，
+/// - 桌面端：不抓帧、不显示最后一帧，直接铺占位卡片。桌面端在这里抓帧
+///   只会拿到 vid 切换过程中的灰白帧，铺开就是整块白屏。
+/// - 移动端：抓到了静帧就显示静帧；抓不到（未出帧）时退回占位卡片，
 ///   说明当前是"只听声音"，避免误以为卡住。
 Widget buildAudioModeBackdrop(LiveRoomController controller) {
-  if (controller.keepVideoTrackInAudioMode) {
+  if (controller.useAudioModePlaceholder) {
     return Positioned.fill(
       child: Obx(() {
         if (!controller.audioMode.value) {
           return const SizedBox.shrink();
         }
         return IgnorePointer(
-          child: buildAudioModePlaceholder(
-            controller,
-            hint: "已隐藏画面，仅播放声音",
-          ),
+          child: buildAudioModePlaceholder(controller),
         );
       }),
     );
@@ -300,15 +291,10 @@ Widget buildAudioModeBackdrop(LiveRoomController controller) {
   return Positioned.fill(
     child: Obx(
       () {
-        // 只有「音频模式中」和「退出音频模式后的短暂过渡期」才允许绘制静帧。
-        // 其余时间出现静帧都是脏数据（会把实时画面整块盖住，表现为白/静态层），
-        // 单独记一次日志方便定位。
+        // 只有「音频模式中」和「退出音频模式后的短暂过渡期」才允许绘制静帧
         var frame = controller.frozenFrameVisible
             ? controller.frozenFrame.value
             : null;
-        if (frame == null && controller.frozenFrame.value != null) {
-          controller.noteStaleFramePainted();
-        }
         if (frame != null) {
           // 跟随「画面缩放」设置，避免静帧与正常画面尺寸不一致
           var scaleMode = AppSettingsController.instance.scaleMode.value;
@@ -364,10 +350,7 @@ Widget buildAudioModeBackdrop(LiveRoomController controller) {
         if (!controller.audioMode.value) {
           return const SizedBox.shrink();
         }
-        return buildAudioModePlaceholder(
-          controller,
-          hint: "已暂停画面解码，仅播放声音",
-        );
+        return buildAudioModePlaceholder(controller);
       },
     ),
   );
@@ -390,67 +373,6 @@ Widget buildAudioModeButton(LiveRoomController controller) {
       ),
     ),
   );
-}
-
-/// 播放器排障 HUD：仅在开启「设置 - 其他 - 日志记录」时显示
-///
-/// 全屏白层 / 双击失效这类问题必须先确认「当时的真实状态」：
-/// F=系统全屏 W=窗口全屏 A=音频模式 V=视频轨道 S=静帧大小 M=手动音频模式
-/// D=解码尺寸 T=纹理是否有效 R=原生上报的纹理绘制尺寸。
-/// 白屏时如果 R 与 D 不一致（或为 0x0 / 1x1），就是纹理被重建坏了。
-Widget buildPlayerDebugHud(LiveRoomController controller) {
-  return Obx(() {
-    if (!AppSettingsController.instance.logEnable.value) {
-      return const SizedBox.shrink();
-    }
-    return Positioned(
-      left: 8,
-      top: 8,
-      child: IgnorePointer(
-        child: AnimatedBuilder(
-          animation: Listenable.merge([
-            controller.videoController.id,
-            controller.videoController.rect,
-          ]),
-          builder: (_, __) {
-            final textureId = controller.videoController.id.value;
-            final rect = controller.videoController.rect.value;
-            final decodeWidth = controller.player.state.width;
-            final decodeHeight = controller.player.state.height;
-            // 静帧大小要精确到字节：空白帧的 JPEG 只有 1~3KB，
-            // 用 K 取整会显示成 0K，和「没有静帧」完全分不清（排查时误导过一次）
-            final frameBytes = controller.frozenFrame.value?.length;
-            final frameLabel = frameBytes == null
-                ? "-"
-                : (frameBytes < 1024 ? "${frameBytes}B" : "${frameBytes ~/ 1024}K");
-            final text = 'F${controller.fullScreenState.value ? 1 : 0}'
-                ' W${controller.windowFullScreenState.value ? 1 : 0}'
-                ' A${controller.audioMode.value ? 1 : 0}'
-                ' V${controller.videoTrackEnabledState ? 1 : 0}'
-                ' S$frameLabel'
-                ' ${controller.audioModeManual ? "M" : "-"}'
-                ' D${decodeWidth ?? "-"}x${decodeHeight ?? "-"}'
-                ' T${textureId == null ? "-" : "ok"}'
-                ' R${rect == null ? "-" : "${rect.width.toInt()}x${rect.height.toInt()}"}';
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              decoration: BoxDecoration(
-                color: Colors.red.withAlpha(160),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                text,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 11,
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  });
 }
 
 Widget playerControls(
@@ -832,7 +754,6 @@ Widget buildFullControls(
           ),
         ),
         // 排障 HUD（仅开启日志记录时显示）
-        buildPlayerDebugHud(controller),
       ],
   );
 }
@@ -1108,7 +1029,6 @@ Widget buildControls(
         ),
       ),
       // 排障 HUD（仅开启日志记录时显示）
-      buildPlayerDebugHud(controller),
     ],
   );
 }
