@@ -28,6 +28,15 @@ void _exitPlayerWindowMode(LiveRoomController controller) {
   }
 }
 
+/// 移动端底栏清晰度只显示前两个字（如「原画1080P60」->「原画」）
+String _displayQuality(LiveRoomController controller) {
+  final value = controller.currentQualityInfo.value;
+  if ((Platform.isAndroid || Platform.isIOS) && value.length > 2) {
+    return value.substring(0, 2);
+  }
+  return value;
+}
+
 /// 播放器顶部控制栏：全屏 / 窗口全屏 / 非全屏共用
 Widget buildPlayerTopBar(
   LiveRoomController controller,
@@ -580,7 +589,7 @@ Widget buildFullControls(
                     },
                     child: Obx(
                       () => Text(
-                        controller.currentQualityInfo.value,
+                        _displayQuality(controller),
                         style:
                             const TextStyle(color: Colors.white, fontSize: 15),
                       ),
@@ -856,7 +865,7 @@ Widget buildControls(
                     },
                     child: Obx(
                       () => Text(
-                        controller.currentQualityInfo.value,
+                        _displayQuality(controller),
                         style:
                             const TextStyle(color: Colors.white, fontSize: 15),
                       ),
