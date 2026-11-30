@@ -337,6 +337,13 @@ class AppSettingsController extends GetxController {
   /// 启动软件时以「默认开关」为初始值，退出播放页不重置，关闭软件失效。
   var danmuRuntimeEnable = true.obs;
 
+  /// 悬浮聊天：用户是否手动关闭过（移动端全屏、弹幕关闭时的聊天列表）
+  ///
+  /// 仅运行时有效、全局共享，不持久化：
+  /// 用户点击关闭后新消息不再自动弹出，再次点击可重新开启；
+  /// 退出播放页不重置，关闭软件后恢复默认。
+  var floatingChatUserClosed = false.obs;
+
   /// 过滤重复弹幕
   var danmuFilterRepeat = true.obs;
   void setDanmuFilterRepeat(bool e) {

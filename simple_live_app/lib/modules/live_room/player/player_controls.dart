@@ -167,7 +167,7 @@ Widget _buildFloatingChatList(LiveRoomController controller) {
               margin: const EdgeInsets.only(bottom: 6),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: Colors.black.withAlpha(100),
+                color: Colors.black.withAlpha(60),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text(

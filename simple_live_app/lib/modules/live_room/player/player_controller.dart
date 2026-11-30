@@ -310,6 +310,10 @@ mixin PlayerStateMixin on PlayerMixin {
     if (!canShowFloatingChat) {
       return;
     }
+    // 用户手动关闭后，新消息不再自动弹出（下次点击可重新开启）
+    if (AppSettingsController.instance.floatingChatUserClosed.value) {
+      return;
+    }
     floatingChatVisible.value = true;
     resetFloatingChatHideTimer();
   }
@@ -321,7 +325,10 @@ mixin PlayerStateMixin on PlayerMixin {
     }
     if (floatingChatVisible.value) {
       hideFloatingChat();
+      // 只有用户主动点击关闭才锁定，30 秒自动隐藏不影响新消息弹出
+      AppSettingsController.instance.floatingChatUserClosed.value = true;
     } else {
+      AppSettingsController.instance.floatingChatUserClosed.value = false;
       floatingChatVisible.value = true;
       resetFloatingChatHideTimer();
     }
