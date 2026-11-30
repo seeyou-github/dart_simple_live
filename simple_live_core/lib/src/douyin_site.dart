@@ -355,63 +355,94 @@ class DouyinSite implements LiveSite {
 
   @override
   Future<LiveCategoryResult> getRecommendRooms({int page = 1}) async {
-    // 对应网页版「更多直播 - 全部」向下滚动时的请求（web_homepage_hot_web_live_cell）。
-    // 网页端以响应里的 extra.max_time 作为下一次滚动加载的游标，
-    // 而不是重复请求同一批推荐数据。
+    // 对应网页版「更多直播 - 全部」向下滚动时的请求。
+    //
+    // 接口参数（2026-11-30 实测）：
+    // - enter_source/source_key 必须用 web_homepage_hot_web_live_card：
+    //   换成 web_homepage_hot_web_live_cell 时接口一批只返回 6 个直播间
+    //   （表现就是「首屏只有 6 个，加载更多只多 1~3 个」）
+    // - custom_count 实际生效上限是 20，网页端用的也是 20
+    // - 用响应里的 extra.max_time 作为下一次滚动加载的游标，可显著减少重复
+    // - 推荐池本身仍有重叠，需要按房间号去重（网页端同样去重）
     // 分类浏览仍由 getCategores()/getCategoryRooms() 提供，不依赖这里的接口。
     // 第一页代表一次全新的推荐流，重置游标与去重记录。
     if (page == 1) {
       _recommendMaxTime = 0;
       _recommendRoomIds.clear();
     }
-    var uri = Uri.parse("https://live.douyin.com/webcast/feed/").replace(
-      scheme: "https",
-      port: 443,
-      queryParameters: {
-        "aid": '6383',
-        "device_platform": "web",
-        "channel": "channel_pc_web",
-        "request_tag_from": "web",
-        "need_map": '1',
-        "app_name": "douyin_web",
-        "live_id": '1',
-        "language": "zh-CN",
-        "is_draw": '1',
-        "inner_from_drawer": '0',
-        "custom_count": '50',
-        "action": "load_more",
-        "action_type": "loadmore",
-        "enter_source": "web_homepage_hot_web_live_cell",
-        "source_key": "web_homepage_hot_web_live_cell",
-        "max_time":
-            (_recommendMaxTime > 0
-                    ? _recommendMaxTime
-                    : DateTime.now().millisecondsSinceEpoch)
-                .toString(),
-      },
-    );
-    var requestUrl = DouyinSign.getAbogusUrl(uri.toString(), kDefaultUserAgent);
-
-    var result = await HttpClient.instance.getJson(
-      requestUrl,
-      header: await getRequestHeaders(),
-    );
-
-    var feedData = result is Map ? result["data"] : null;
-    if (feedData is! List) {
-      throw CoreError("抖音推荐流接口返回异常");
-    }
-    // 用响应返回的 max_time 推进游标，下一次滚动加载才会拿到新的直播间。
-    var extra = result is Map ? result["extra"] : null;
-    var nextMaxTime = extra is Map
-        ? int.tryParse(extra["max_time"]?.toString() ?? "")
-        : null;
-    if (nextMaxTime != null && nextMaxTime > 0) {
-      _recommendMaxTime = nextMaxTime;
-    }
-    var hasMore = extra is Map && extra["has_more"] == true;
     var items = <LiveRoomItem>[];
-    // 同一批数据内部也可能重复，这里同时做批内与跨页去重。
+    var hasMore = true;
+    // 推荐池每批约 20 个，且与已加载内容有 30%~50% 重叠（实测）。
+    // 一页目标 20 个：不够时用新的 max_time 再要一批，最多请求两次，
+    // 避免「加载更多只多 1~3 个」以及整批重复导致列表直接判定没有更多。
+    const targetCount = 20;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      var cursor = _recommendMaxTime > 0
+          ? _recommendMaxTime
+          : DateTime.now().millisecondsSinceEpoch;
+      var uri = Uri.parse("https://live.douyin.com/webcast/feed/").replace(
+        scheme: "https",
+        port: 443,
+        queryParameters: {
+          "aid": '6383',
+          "device_platform": "web",
+          "channel": "channel_pc_web",
+          "request_tag_from": "web",
+          "need_map": '1',
+          "app_name": "douyin_web",
+          "live_id": '1',
+          "language": "zh-CN",
+          "is_draw": '1',
+          "inner_from_drawer": '0',
+          "custom_count": '20',
+          "action": "load_more",
+          "action_type": "loadmore",
+          "enter_source": "web_homepage_hot_web_live_card",
+          "source_key": "web_homepage_hot_web_live_card",
+          "max_time": cursor.toString(),
+        },
+      );
+      var requestUrl = DouyinSign.getAbogusUrl(
+        uri.toString(),
+        kDefaultUserAgent,
+      );
+
+      var result = await HttpClient.instance.getJson(
+        requestUrl,
+        header: await getRequestHeaders(),
+      );
+
+      var feedData = result is Map ? result["data"] : null;
+      if (feedData is! List) {
+        // 已经拿到过数据就不要再把整页作废
+        if (items.isNotEmpty) {
+          break;
+        }
+        throw CoreError("抖音推荐流接口返回异常");
+      }
+      // 用响应返回的 max_time 推进游标，下一次滚动加载才会拿到新的直播间。
+      var extra = result is Map ? result["extra"] : null;
+      var nextMaxTime = extra is Map
+          ? int.tryParse(extra["max_time"]?.toString() ?? "")
+          : null;
+      if (nextMaxTime != null && nextMaxTime > 0) {
+        _recommendMaxTime = nextMaxTime;
+      }
+      hasMore = extra is Map && extra["has_more"] == true;
+      _appendRecommendRooms(feedData, items);
+      if (items.length >= targetCount || !hasMore) {
+        break;
+      }
+      _logDebug(
+        "推荐流去重后只有 ${items.length} 个，用新的 max_time 再拉一批"
+        "（第${attempt + 2}次）",
+      );
+    }
+    return LiveCategoryResult(hasMore: hasMore, items: items);
+  }
+
+  /// 解析推荐流条目并做批内 / 跨页去重
+  void _appendRecommendRooms(List feedData, List<LiveRoomItem> items) {
     var seenInPage = <String>{};
     for (var entry in feedData) {
       var room = entry is Map ? entry["data"] : null;
@@ -423,8 +454,10 @@ class DouyinSite implements LiveSite {
         continue;
       }
       // feed 条目外层的 rid 是推荐流自身的 id，房间号在 owner.web_rid。
-      var roomId = owner["web_rid"].toString();
+      var roomId = owner["web_rid"]?.toString() ?? "";
       if (roomId.isEmpty ||
+          roomId == "0" ||
+          roomId == "null" ||
           !seenInPage.add(roomId) ||
           !_recommendRoomIds.add(roomId)) {
         continue;
@@ -446,7 +479,6 @@ class DouyinSite implements LiveSite {
         ),
       );
     }
-    return LiveCategoryResult(hasMore: hasMore, items: items);
   }
 
   @override
@@ -523,13 +555,27 @@ class DouyinSite implements LiveSite {
   /// - [webRid] 直播间RID
   /// - 返回直播间信息
   Future<LiveRoomDetail> getRoomDetailByWebRid(String webRid) async {
+    Object? apiError;
     try {
       var result = await _getRoomDetailByWebRidApi(webRid);
       return result;
     } catch (e) {
+      apiError = e;
       CoreLog.error(e);
     }
-    return await _getRoomDetailByWebRidHtml(webRid);
+    try {
+      return await _getRoomDetailByWebRidHtml(webRid);
+    } catch (e) {
+      CoreLog.error(e);
+      // 两条路径都失败时把两次的失败原因一起抛出：
+      // 直接抛最后一个异常经常是 FormatException / Exception，
+      // 上层只看到一个没有信息量的对象（界面上就是「错误信息：null」）。
+      throw CoreError(
+        "抖音直播间 $webRid 信息获取失败\n"
+        "接口：$apiError\n"
+        "网页：$e",
+      );
+    }
   }
 
   /// 通过WebRid访问直播间API，从API中获取直播间信息
@@ -640,9 +686,10 @@ class DouyinSite implements LiveSite {
   /// 进入直播间前需要先获取cookie
   /// - [webRid] 直播间RID
   Future<String> _getWebCookie(String webRid) async {
+    var headers = await getRequestHeaders();
     var headResp = await HttpClient.instance.head(
       "https://live.douyin.com/$webRid",
-      header: await getRequestHeaders(),
+      header: headers,
     );
     var dyCookie = "";
     headResp.headers["set-cookie"]?.forEach((element) {
@@ -657,6 +704,12 @@ class DouyinSite implements LiveSite {
         dyCookie += "$cookie;";
       }
     });
+    if (dyCookie.trim().isEmpty) {
+      // 本会话已经注册过 ttwid 时 HEAD 不会再次下发 cookie，
+      // 这里必须沿用会话 ttwid，否则房间页会被当成未授权访问，
+      // 返回的页面里没有 roomStore 数据，解析直接失败。
+      dyCookie = headers["cookie"] ?? "";
+    }
     return dyCookie;
   }
 
@@ -680,6 +733,11 @@ class DouyinSite implements LiveSite {
           r'\{\\"state\\":\{\\"appStore.*?\]\\n',
         ).firstMatch(result)?.group(0) ??
         "";
+    if (renderData.trim().isEmpty) {
+      // 页面没有 roomStore 数据：通常是风控页 / 验证页，或者直播间已被删除。
+      // 这里直接给出可读原因，避免后面 json.decode("") 抛 FormatException。
+      throw CoreError("抖音直播间页面解析失败，可能触发风控或直播间不存在");
+    }
     var str = renderData
         .trim()
         .replaceAll('\\"', '"')

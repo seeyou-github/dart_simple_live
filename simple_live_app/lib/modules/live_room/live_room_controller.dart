@@ -144,7 +144,10 @@ class LiveRoomController extends PlayerController
 
   /// 直播间加载失败
   var loadError = false.obs;
-  Error? error;
+
+  /// 加载失败原因：可能是 Error，也可能是 Exception / 其它对象，
+  /// 统一按 Object 保存，避免 `e as Error` 失败后错误信息变成 null
+  Object? error;
 
   // 开播时长状态变量
   var liveDuration = "00:00:00".obs;
@@ -535,7 +538,7 @@ class LiveRoomController extends PlayerController
       Log.logPrint(e);
       //SmartDialog.showToast(e.toString());
       loadError.value = true;
-      error = e as Error;
+      error = e;
     } finally {
       SmartDialog.dismiss(status: SmartStatus.loading);
     }
@@ -1258,12 +1261,17 @@ class LiveRoomController extends PlayerController
   }
 
   void copyErrorDetail() {
+    // error 可能是任意异常对象（Error / Exception / 其它），
+    // 只有 Error 才带 stackTrace，这里按类型取，避免整块变成 null。
+    final err = error;
+    final stack = err is Error ? err.stackTrace : null;
     Utils.copyToClipboard('''直播平台：${rxSite.value.name}
 房间号：${rxRoomId.value}
+错误类型：${err?.runtimeType ?? "未知"}
 错误信息：
-${error?.toString()}
+${err?.toString() ?? "无"}
 ----------------
-${error?.stackTrace}''');
+${stack ?? "无堆栈"}''');
     SmartDialog.showToast("已复制错误信息");
   }
 
