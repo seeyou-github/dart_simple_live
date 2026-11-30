@@ -90,9 +90,6 @@ Widget buildPlayerTopBar(
           ),
           onSelected: (value) {
             switch (value) {
-              case 0:
-                controller.showDanmuShield();
-                break;
               case 1:
                 Get.toNamed(RoutePath.kSettingsAutoExit);
                 break;
@@ -114,7 +111,6 @@ Widget buildPlayerTopBar(
             }
           },
           itemBuilder: (context) => [
-            const PopupMenuItem(value: 0, child: Text("关键词屏蔽")),
             PopupMenuItem(
               value: 1,
               child: Obx(
