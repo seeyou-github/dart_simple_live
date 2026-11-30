@@ -132,34 +132,55 @@ class LiveRoomPage extends GetView<LiveRoomController> {
   }
 
   Widget buildPhoneUI(BuildContext context) {
-    // 非全屏竖屏：视频高度固定为屏幕高度 50%，宽度按画面尺寸规则自适应
-    final screenWidth = MediaQuery.sizeOf(context).width;
-    final videoHeight = MediaQuery.sizeOf(context).height * 0.5;
     final scaleMode = AppSettingsController.instance.scaleMode.value;
-    double? aspectRatio;
-    if (scaleMode == 3) {
-      aspectRatio = 16 / 9;
-    } else if (scaleMode == 4) {
-      aspectRatio = 4 / 3;
-    } else {
-      final sourceWidth = controller.player.state.width;
-      final sourceHeight = controller.player.state.height;
-      if (sourceWidth != null && sourceHeight != null && sourceHeight > 0) {
-        aspectRatio = sourceWidth / sourceHeight;
+    final sourceWidth = controller.player.state.width;
+    final sourceHeight = controller.player.state.height;
+
+    final isMobile = Platform.isAndroid || Platform.isIOS;
+    // isVertical 由播放器宽高事件驱动，读取它可在视频尺寸就绪后触发重建
+    final isPortraitVideo = controller.isVertical.value;
+    // 移动端 + 等比缩放 + 非全屏 + 非横屏视频：播放器高度跟随视频等比高度
+    final adaptVideoHeight = scaleMode == 0 &&
+        isMobile &&
+        !controller.isFullScreenUI &&
+        isPortraitVideo &&
+        sourceWidth != null &&
+        sourceHeight != null &&
+        sourceHeight > 0;
+
+    late final Widget player;
+    if (adaptVideoHeight) {
+      final screenWidth = MediaQuery.sizeOf(context).width;
+      final maxHeight = MediaQuery.sizeOf(context).height * 0.6;
+      final aspectRatio = sourceWidth / sourceHeight;
+      // 视频宽度铺满屏幕时的高度
+      final heightAtFullWidth = screenWidth / aspectRatio;
+      if (heightAtFullWidth < maxHeight) {
+        // 宽度已铺满屏幕且高度低于上限：播放器高度 = 视频高度
+        player = SizedBox(
+          width: screenWidth,
+          height: heightAtFullWidth,
+          child: buildMediaPlayer(),
+        );
+      } else {
+        // 高度达到上限：播放器高度 = 屏幕 60%，宽度按视频比例自适应
+        player = SizedBox(
+          width: maxHeight * aspectRatio,
+          height: maxHeight,
+          child: buildMediaPlayer(),
+        );
       }
+    } else {
+      // 其他画面尺寸 / 横屏视频 / 桌面端：保持提交前的 16:9 规则
+      player = AspectRatio(
+        aspectRatio: 16 / 9,
+        child: buildMediaPlayer(),
+      );
     }
-    var playerWidth =
-        aspectRatio == null ? screenWidth : videoHeight * aspectRatio;
-    if (playerWidth > screenWidth) {
-      playerWidth = screenWidth;
-    }
+
     return Column(
       children: [
-        SizedBox(
-          width: playerWidth,
-          height: videoHeight,
-          child: buildMediaPlayer(),
-        ),
+        player,
         buildUserProfile(context),
         buildMessageArea(),
       ],
