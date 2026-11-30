@@ -691,8 +691,19 @@ class MyApp extends StatelessWidget {
             );
             Log.writeLog(text, (isError ?? false) ? Level.error : Level.info);
           },
-          // 升级后Android页面过渡动画似乎有BUG
-          defaultTransition: Platform.isAndroid ? Transition.cupertino : null,
+          // 页面转场：
+          // - Windows / Linux 不能走平台默认（GetX 的 default 分支是
+          //   PageTransitionsTheme → ZoomPageTransitionsBuilder），
+          //   它会把整页 Snapshot 成位图再缩放，大窗口 + 首页图片墙时每帧都
+          //   重新栅格化一遍（offsetLayer.toImageSync），进入二级页面会明显卡顿。
+          //   桌面端改成轻量淡入，只叠加透明度、不再整页截图。
+          // - Android 保持 cupertino（更新系统后原生转场有 BUG），iOS 用原生。
+          defaultTransition: Platform.isWindows || Platform.isLinux
+              ? Transition.fadeIn
+              : (Platform.isAndroid ? Transition.cupertino : null),
+          transitionDuration: Platform.isWindows || Platform.isLinux
+              ? const Duration(milliseconds: 180)
+              : null,
           //debugShowCheckedModeBanner: false,
           navigatorObservers: [FlutterSmartDialog.observer],
           builder: FlutterSmartDialog.init(
