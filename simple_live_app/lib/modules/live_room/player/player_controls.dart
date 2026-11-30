@@ -496,7 +496,6 @@ Widget buildFullControls(
 ) {
   var padding = MediaQuery.of(videoState.context).padding;
   final isMobile = Platform.isAndroid || Platform.isIOS;
-  GlobalKey volumeButtonkey = GlobalKey();
   return Stack(
       children: [
         Container(),
@@ -707,10 +706,10 @@ Widget buildFullControls(
                   Visibility(
                     visible: !Platform.isAndroid && !Platform.isIOS,
                     child: IconButton(
-                      key: volumeButtonkey,
+                      key: controller.volumeButtonKey,
                       onPressed: () {
                         controller
-                            .showVolumeSlider(volumeButtonkey.currentContext!);
+                            .showVolumeSlider(controller.volumeButtonKey.currentContext!);
                       },
                       icon: const Icon(
                         Icons.volume_down,
@@ -836,7 +835,6 @@ Widget buildControls(
   VideoState videoState,
   LiveRoomController controller,
 ) {
-  GlobalKey volumeButtonkey = GlobalKey();
   var padding = MediaQuery.of(videoState.context).padding;
   final isMobile = Platform.isAndroid || Platform.isIOS;
   return Stack(
@@ -972,10 +970,10 @@ Widget buildControls(
                 Visibility(
                   visible: !Platform.isAndroid && !Platform.isIOS,
                   child: IconButton(
-                    key: volumeButtonkey,
+                    key: controller.volumeButtonKey,
                     onPressed: () {
                       controller.showVolumeSlider(
-                        volumeButtonkey.currentContext!,
+                        controller.volumeButtonKey.currentContext!,
                       );
                     },
                     icon: const Icon(

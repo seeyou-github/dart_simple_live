@@ -108,6 +108,15 @@ mixin PlayerStateMixin on PlayerMixin {
   /// 是否显示控制器
   RxBool showControlsState = false.obs;
 
+  /// 音量按钮的 GlobalKey
+  ///
+  /// 必须由 controller 持有：过去它是 build 方法里的局部变量
+  /// （`var volumeButtonkey = GlobalKey();`），每次 build 都会生成一个新的
+  /// GlobalKey 挂到同一个 IconButton 上，Flutter 只能把旧 element 卸载、
+  /// 重新 inflate 整个按钮。控件栏一显示/隐藏就重建一次，按钮的点击
+  /// （以及依赖它的下拉定位）就偶尔失效。
+  final GlobalKey volumeButtonKey = GlobalKey();
+
   /// 移动端全屏且弹幕关闭时，悬浮聊天是否显示
   RxBool floatingChatVisible = false.obs;
 
@@ -1592,6 +1601,32 @@ class PlayerController extends BaseController
 
   void _onTextureRectChanged() => _logVideoOutputChange("绘制尺寸");
 
+  /// 把 mpv 的关键日志单独以 `[P]` 前缀再记一份
+  ///
+  /// 白屏/花屏真正的原因都在渲染链路里：EGL surface 是否创建成功、
+  /// hwdec 选了哪条路径（d3d11va / d3d11va-copy / 软解）、VO 用什么像素格式、
+  /// 有没有 Resize。这些平时混在几千行普通 mpv 日志里，出问题后基本翻不到，
+  /// 这里按前缀/关键字筛出来单独留一份。
+  void logMpvCritical(PlayerLog event) {
+    if (Platform.isAndroid || Platform.isIOS) {
+      return;
+    }
+    final level = event.level.toLowerCase();
+    final text = event.text;
+    final isCritical = level == 'error' ||
+        level == 'fatal' ||
+        text.contains('EGL') ||
+        text.contains('urface') ||
+        text.contains('hwdec') ||
+        text.contains('VO:') ||
+        text.contains('esize') ||
+        text.contains('exture');
+    if (!isCritical) {
+      return;
+    }
+    pLog("mpv/${event.prefix}", "${event.level} $text");
+  }
+
   void _logVideoOutputChange(String source) {
     final id = videoController.id.value;
     final rect = videoController.rect.value;
@@ -1651,6 +1686,7 @@ class PlayerController extends BaseController
     });
     _logSubscription = player.stream.log.listen((event) {
       Log.d("播放器日志：$event");
+      logMpvCritical(event);
     });
     _widthSubscription = player.stream.width.listen((event) {
       Log.d(
