@@ -146,46 +146,76 @@ Widget buildPlayerTopBar(
 
 /// 移动端全屏、弹幕关闭时悬浮显示的聊天列表
 Widget _buildFloatingChatList(LiveRoomController controller) {
-  return ListView.builder(
-    // 倒序排列，最新消息在最底部，且列表默认停在底部
-    reverse: true,
-    padding: const EdgeInsets.symmetric(horizontal: 12),
-    itemCount: controller.messages.length,
-    itemBuilder: (_, i) {
-      final item = controller.messages[controller.messages.length - 1 - i];
-      final message = item.message?.message ?? item.superChat?.message ?? "";
-      final userName = item.message?.userName ?? item.superChat?.userName ?? "";
-      return Obx(
-        () {
-          final showName =
-              AppSettingsController.instance.chatShowUserName.value;
-          // widthFactor=1 让圆角背景只包裹文字本身，而不是撑满整行
-          return Align(
-            alignment: Alignment.centerLeft,
-            widthFactor: 1,
-            child: Container(
-              margin: const EdgeInsets.only(bottom: 6),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.black.withAlpha(60),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Text(
-                showName && userName.isNotEmpty
-                    ? "$userName：$message"
-                    : message,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: Color(0xFFCCCCCC),
-                  fontSize: 14,
+  return Stack(
+    children: [
+      ListView.builder(
+        controller: controller.floatingChatScrollController,
+        // 倒序排列，最新消息在最底部，且列表默认停在底部
+        reverse: true,
+        padding: const EdgeInsets.symmetric(horizontal: 12),
+        itemCount: controller.messages.length,
+        itemBuilder: (_, i) {
+          final item = controller.messages[controller.messages.length - 1 - i];
+          final message = item.message?.message ?? item.superChat?.message ?? "";
+          final userName = item.message?.userName ?? item.superChat?.userName ?? "";
+          return Obx(
+            () {
+              final showName =
+                  AppSettingsController.instance.chatShowUserName.value;
+              // widthFactor=1 让圆角背景只包裹文字本身，而不是撑满整行
+              return Align(
+                alignment: Alignment.centerLeft,
+                widthFactor: 1,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withAlpha(60),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    showName && userName.isNotEmpty
+                        ? "$userName：$message"
+                        : message,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: Color(0xFFCCCCCC),
+                      fontSize: 14,
+                    ),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           );
         },
-      );
-    },
+      ),
+      // 用户上滚查看历史时显示向下箭头，点击回到最新消息
+      Obx(
+        () => controller.floatingChatDisableAutoScroll.value
+            ? Positioned(
+                right: 12,
+                bottom: 8,
+                child: GestureDetector(
+                  onTap: controller.resumeFloatingChatAutoScroll,
+                  child: Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withAlpha(140),
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.expand_more,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                ),
+              )
+            : const SizedBox.shrink(),
+      ),
+    ],
   );
 }
 

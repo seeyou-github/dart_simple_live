@@ -108,6 +108,34 @@ mixin PlayerStateMixin on PlayerMixin {
   /// 悬浮聊天的 30 秒无新消息隐藏计时器
   Timer? floatingChatHideTimer;
 
+  /// 悬浮聊天列表滚动控制
+  final ScrollController floatingChatScrollController = ScrollController();
+
+  /// 用户是否已向上滚动查看历史：为 true 时新消息不自动滚动到最新
+  var floatingChatDisableAutoScroll = false.obs;
+
+  /// 悬浮聊天滚动监听：离开最新端暂停跟随，回到最新端恢复跟随
+  void onFloatingChatScroll() {
+    if (!floatingChatScrollController.hasClients) return;
+    // reverse 列表的最新消息端为 pixels=0，留 20px 容差
+    floatingChatDisableAutoScroll.value =
+        floatingChatScrollController.position.pixels > 20;
+  }
+
+  /// 悬浮聊天滚动到最新消息（reverse 列表最新端为 0）
+  void floatingChatScrollToLatest() {
+    if (floatingChatDisableAutoScroll.value) return;
+    if (floatingChatScrollController.hasClients) {
+      floatingChatScrollController.jumpTo(0);
+    }
+  }
+
+  /// 点击向下箭头：恢复跟随并滚动到最新消息
+  void resumeFloatingChatAutoScroll() {
+    floatingChatDisableAutoScroll.value = false;
+    floatingChatScrollToLatest();
+  }
+
   /// 竖屏直播是否已自动进入过全屏（每次进入播放页只自动进入一次）
   bool autoFullScreenForVerticalDone = false;
 
@@ -314,8 +342,18 @@ mixin PlayerStateMixin on PlayerMixin {
     if (AppSettingsController.instance.floatingChatUserClosed.value) {
       return;
     }
+    // 列表从隐藏恢复时位置回到最新端，同步重置跟随状态
+    if (!floatingChatVisible.value) {
+      floatingChatDisableAutoScroll.value = false;
+    }
     floatingChatVisible.value = true;
     resetFloatingChatHideTimer();
+    // 用户已上滚查看历史时不打断，否则新消息后滚动到最新
+    if (!floatingChatDisableAutoScroll.value) {
+      WidgetsBinding.instance.addPostFrameCallback(
+        (_) => floatingChatScrollToLatest(),
+      );
+    }
   }
 
   /// 点击下半区域显示/隐藏悬浮聊天
@@ -329,6 +367,8 @@ mixin PlayerStateMixin on PlayerMixin {
       AppSettingsController.instance.floatingChatUserClosed.value = true;
     } else {
       AppSettingsController.instance.floatingChatUserClosed.value = false;
+      // 重新打开时列表回到最新端，恢复跟随
+      floatingChatDisableAutoScroll.value = false;
       floatingChatVisible.value = true;
       resetFloatingChatHideTimer();
     }
@@ -1237,6 +1277,7 @@ class PlayerController extends BaseController
   void onInit() {
     initSystem();
     initStream();
+    floatingChatScrollController.addListener(onFloatingChatScroll);
     //设置音量
     player.setVolume(AppSettingsController.instance.playerVolume.value);
     super.onInit();
@@ -1424,6 +1465,7 @@ class PlayerController extends BaseController
     }
     disposeStream();
     disposeDanmakuController();
+    floatingChatScrollController.dispose();
     await resetSystem();
     await player.dispose();
     super.onClose();
