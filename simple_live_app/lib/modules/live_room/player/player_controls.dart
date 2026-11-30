@@ -146,20 +146,27 @@ Widget _buildFloatingChatList(LiveRoomController controller) {
         () {
           final showName =
               AppSettingsController.instance.chatShowUserName.value;
-          return Container(
-            margin: const EdgeInsets.only(bottom: 6),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.black.withAlpha(120),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Text(
-              showName && userName.isNotEmpty ? "$userName：$message" : message,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: Color(0xFFAAAAAA),
-                fontSize: 14,
+          // widthFactor=1 让圆角背景只包裹文字本身，而不是撑满整行
+          return Align(
+            alignment: Alignment.centerLeft,
+            widthFactor: 1,
+            child: Container(
+              margin: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: Colors.black.withAlpha(180),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                showName && userName.isNotEmpty
+                    ? "$userName：$message"
+                    : message,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Color(0xFFCCCCCC),
+                  fontSize: 14,
+                ),
               ),
             ),
           );
