@@ -234,7 +234,7 @@ class _HomeCategoryBarState extends State<HomeCategoryBar> {
           ),
           Padding(
             padding: const EdgeInsets.only(left: 8, right: 12),
-            child: TextButton.icon(
+            child: TextButton(
               onPressed: openPicker,
               style: TextButton.styleFrom(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -242,8 +242,7 @@ class _HomeCategoryBarState extends State<HomeCategoryBar> {
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                 foregroundColor: colorScheme.primary,
               ),
-              icon: const Icon(Icons.apps_rounded, size: 16),
-              label: const Text(
+              child: const Text(
                 "更多分类",
                 style: TextStyle(fontSize: 13),
               ),
