@@ -105,9 +105,6 @@ Widget buildPlayerTopBar(
               case 5:
                 controller.enablePIP();
                 break;
-              case 6:
-                controller.refreshVideoOutputManually();
-                break;
             }
           },
           itemBuilder: (context) => [
@@ -136,9 +133,6 @@ Widget buildPlayerTopBar(
             // 悬浮窗仅移动端可用，桌面端隐藏
             if (Platform.isAndroid || Platform.isIOS)
               const PopupMenuItem(value: 5, child: Text("悬浮窗")),
-            // 桌面端应急入口：视频输出纹理异常（发白 / 花屏 / 卡帧）时重建一次
-            if (!Platform.isAndroid && !Platform.isIOS)
-              const PopupMenuItem(value: 6, child: Text("刷新画面")),
             const PopupMenuItem(value: 3, child: Text("复制链接")),
             const PopupMenuItem(value: 4, child: Text("播放信息")),
           ],
