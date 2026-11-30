@@ -122,10 +122,32 @@ class LiveRoomPage extends GetView<LiveRoomController> {
   }
 
   Widget buildPhoneUI(BuildContext context) {
+    // 非全屏竖屏：视频高度固定为屏幕高度 50%，宽度按画面尺寸规则自适应
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final videoHeight = MediaQuery.sizeOf(context).height * 0.5;
+    final scaleMode = AppSettingsController.instance.scaleMode.value;
+    double? aspectRatio;
+    if (scaleMode == 3) {
+      aspectRatio = 16 / 9;
+    } else if (scaleMode == 4) {
+      aspectRatio = 4 / 3;
+    } else {
+      final sourceWidth = controller.player.state.width;
+      final sourceHeight = controller.player.state.height;
+      if (sourceWidth != null && sourceHeight != null && sourceHeight > 0) {
+        aspectRatio = sourceWidth / sourceHeight;
+      }
+    }
+    var playerWidth =
+        aspectRatio == null ? screenWidth : videoHeight * aspectRatio;
+    if (playerWidth > screenWidth) {
+      playerWidth = screenWidth;
+    }
     return Column(
       children: [
-        AspectRatio(
-          aspectRatio: 16 / 9,
+        SizedBox(
+          width: playerWidth,
+          height: videoHeight,
           child: buildMediaPlayer(),
         ),
         buildUserProfile(context),
