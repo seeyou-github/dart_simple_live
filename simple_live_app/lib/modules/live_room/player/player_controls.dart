@@ -1085,7 +1085,7 @@ void showLinesInfo(LiveRoomController controller) {
   }
   Utils.showRightDialog(
     title: "线路",
-    useSystem: true,
+    useSystem: Platform.isAndroid || Platform.isIOS,
     child: ListView.builder(
       padding: EdgeInsets.zero,
       itemCount: controller.playUrls.length,
@@ -1137,7 +1137,7 @@ void showQualitesInfo(LiveRoomController controller) {
   }
   Utils.showRightDialog(
     title: "清晰度",
-    useSystem: true,
+    useSystem: Platform.isAndroid || Platform.isIOS,
     child: ListView.builder(
       padding: EdgeInsets.zero,
       itemCount: controller.qualites.length,
@@ -1169,7 +1169,7 @@ void showDanmakuSettings(LiveRoomController controller) {
   Utils.showRightDialog(
     title: "弹幕设置",
     width: 400,
-    useSystem: true,
+    useSystem: Platform.isAndroid || Platform.isIOS,
     child: ListView(
       padding: AppStyle.edgeInsetsA12,
       children: [
@@ -1189,7 +1189,7 @@ void showPlayerSettings(LiveRoomController controller) {
   Utils.showRightDialog(
     title: "设置",
     width: 320,
-    useSystem: true,
+    useSystem: Platform.isAndroid || Platform.isIOS,
     child: Obx(
       () => RadioGroup(
         groupValue: AppSettingsController.instance.scaleMode.value,
@@ -1253,7 +1253,7 @@ void showFollowUser(LiveRoomController controller) {
   Utils.showRightDialog(
     title: "关注列表",
     width: 400,
-    useSystem: true,
+    useSystem: Platform.isAndroid || Platform.isIOS,
     child: Obx(
       () => Stack(
         children: [
