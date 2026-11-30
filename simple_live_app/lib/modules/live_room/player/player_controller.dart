@@ -480,6 +480,11 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
           .timeout(const Duration(seconds: 1));
       if (bytes != null && bytes.isNotEmpty) {
         frozenFrame.value = bytes;
+        // 抓帧期间若已退出音频模式（例如窗口状态切换导致快速进出音频模式），
+        // 此时没有人再释放静帧，会一直盖在视频上，必须在这里补一次释放。
+        if (!audioMode.value) {
+          _releaseFrozenFrame();
+        }
       }
     } catch (e) {
       // 未出帧 / 已关闭 / 超时：保持黑屏兜底即可
@@ -492,9 +497,8 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
   /// 延迟释放静帧：等视频恢复出帧后再撤掉
   void _releaseFrozenFrame() {
     _frozenFrameTimer?.cancel();
-    if (frozenFrame.value == null) {
-      return;
-    }
+    // 不能因为当前静帧为空就提前返回：抓帧是异步的，可能在本方法调用之后
+    // 才写入 frozenFrame，那样静帧就永远不会被释放。
     _frozenFrameTimer = Timer(const Duration(milliseconds: 800), () {
       _frozenFrameTimer = null;
       if (!audioMode.value) {

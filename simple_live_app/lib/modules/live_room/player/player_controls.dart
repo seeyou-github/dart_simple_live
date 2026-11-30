@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:media_kit_video/media_kit_video.dart';
@@ -303,21 +304,29 @@ Widget playerControls(
 ) {
   // 桌面端：鼠标在播放器任意位置移动（包括控件栏本身）都显示控件栏，
   // 覆盖默认播放、系统全屏、窗口全屏三种模式
-  return MouseRegion(
-    onHover: controller.onHover,
-    child: Obx(() {
-      if (controller.isFullScreenUI) {
-        return buildFullControls(
+  return Listener(
+    // 右键统一在最外层处理，避免被控件栏/浮层拦截导致窗口全屏无法退出
+    onPointerDown: (event) {
+      if (event.buttons & kSecondaryButton != 0) {
+        controller.toggleWindowFullScreen();
+      }
+    },
+    child: MouseRegion(
+      onHover: controller.onHover,
+      child: Obx(() {
+        if (controller.isFullScreenUI) {
+          return buildFullControls(
+            videoState,
+            controller,
+          );
+        }
+        return buildControls(
+          videoState.context.orientation == Orientation.portrait,
           videoState,
           controller,
         );
-      }
-      return buildControls(
-        videoState.context.orientation == Orientation.portrait,
-        videoState,
-        controller,
-      );
-    }),
+      }),
+    ),
   );
 }
 
@@ -351,7 +360,7 @@ Widget buildFullControls(
           child: GestureDetector(
             onTap: controller.onTap,
             onDoubleTapDown: controller.onDoubleTap,
-            onSecondaryTapDown: (_) => controller.toggleWindowFullScreen(),
+            // 右键由 playerControls 外层 Listener 统一处理
             onLongPress: () {
               if (controller.lockControlsState.value) {
                 return;
@@ -687,7 +696,7 @@ Widget buildControls(
         child: GestureDetector(
           onTap: controller.onTap,
           onDoubleTapDown: controller.onDoubleTap,
-          onSecondaryTapDown: (_) => controller.toggleWindowFullScreen(),
+          // 右键由 playerControls 外层 Listener 统一处理
           onVerticalDragStart: controller.onVerticalDragStart,
           onVerticalDragUpdate: controller.onVerticalDragUpdate,
           onVerticalDragEnd: controller.onVerticalDragEnd,
