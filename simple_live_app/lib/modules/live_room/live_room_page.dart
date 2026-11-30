@@ -603,25 +603,27 @@ class LiveRoomPage extends GetView<LiveRoomController> {
 
   Widget buildFollowButton() {
     return Obx(
-      () => IconButton(
-        tooltip: controller.followed.value ? "取消关注" : "关注主播",
-        onPressed: () {
-          if (controller.followed.value) {
-            controller.removeFollowUser();
-          } else {
+      () {
+        // 已关注的主播不再显示关注按钮
+        if (controller.followed.value) {
+          return const SizedBox.shrink();
+        }
+        return IconButton(
+          tooltip: "关注主播",
+          onPressed: () {
             controller.followUser();
             SmartDialog.showToast("关注成功");
-          }
-        },
-        icon: const Icon(
-          Remix.heart_line,
-          color: Colors.red,
-          size: 22,
-        ),
-        visualDensity: VisualDensity.compact,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
-      ),
+          },
+          icon: const Icon(
+            Remix.heart_line,
+            color: Colors.red,
+            size: 22,
+          ),
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+        );
+      },
     );
   }
 
