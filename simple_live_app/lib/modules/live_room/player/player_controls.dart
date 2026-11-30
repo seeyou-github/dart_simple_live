@@ -80,29 +80,8 @@ Widget buildPlayerTopBar(
           ),
         ),
         AppStyle.hGap12,
-        IconButton(
-          onPressed: () {
-            controller.saveScreenshot();
-          },
-          icon: const Icon(
-            Icons.camera_alt_outlined,
-            color: Colors.white,
-            size: 24,
-          ),
-        ),
-        Visibility(
-          visible: Platform.isAndroid,
-          child: IconButton(
-            onPressed: () {
-              controller.enablePIP();
-            },
-            icon: const Icon(
-              Icons.picture_in_picture,
-              color: Colors.white,
-              size: 24,
-            ),
-          ),
-        ),
+        // 移动端音频模式按钮放在「更多」左侧
+        buildAudioModeButton(controller),
         PopupMenuButton<int>(
           icon: const Icon(
             Icons.more_horiz,
@@ -125,6 +104,9 @@ Widget buildPlayerTopBar(
                 break;
               case 4:
                 controller.showDebugInfo();
+                break;
+              case 5:
+                controller.enablePIP();
                 break;
             }
           },
@@ -152,6 +134,7 @@ Widget buildPlayerTopBar(
               ),
             ),
             const PopupMenuItem(value: 2, child: Text("画面尺寸")),
+            const PopupMenuItem(value: 5, child: Text("悬浮窗")),
             const PopupMenuItem(value: 3, child: Text("复制链接")),
             const PopupMenuItem(value: 4, child: Text("播放信息")),
           ],
@@ -184,7 +167,7 @@ Widget _buildFloatingChatList(LiveRoomController controller) {
               margin: const EdgeInsets.only(bottom: 6),
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: Colors.black.withAlpha(180),
+                color: Colors.black.withAlpha(100),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Text(
@@ -619,7 +602,6 @@ Widget buildFullControls(
                       ),
                     ),
                   ),
-                  buildAudioModeButton(controller),
                   IconButton(
                     onPressed: () => _exitPlayerWindowMode(controller),
                     icon: const Icon(
@@ -915,7 +897,6 @@ Widget buildControls(
                     ),
                   ),
                 ),
-                buildAudioModeButton(controller),
                 IconButton(
                   onPressed: () {
                     controller.enterFullScreen();
