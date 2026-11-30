@@ -35,6 +35,11 @@ class DouyinSite implements LiveSite {
   String? _sessionTtwid;
   Future<String>? _sessionTtwidFuture;
 
+  /// 网页版推荐流没有分页参数，每次 load_more 都可能返回已经出现过的直播间。
+  /// 记录本次推荐流已返回过的房间号，加载更多时过滤掉重复项；
+  /// 第一页（含刷新/切回主页）会重置。
+  final Set<String> _recommendRoomIds = <String>{};
+
   /// 用户设置的 cookie
   String cookie = "";
 
@@ -351,6 +356,10 @@ class DouyinSite implements LiveSite {
     // 这是一个推荐流：每次请求都会返回一批新的直播间，没有传统意义上的分页，
     // 所以 page 参数在这里不使用，hasMore 恒为 true（与网页版前端一致）。
     // 分类浏览仍由 getCategores()/getCategoryRooms() 提供，不依赖这里的接口。
+    // 第一页代表一次全新的推荐流，清空去重记录。
+    if (page == 1) {
+      _recommendRoomIds.clear();
+    }
     var uri = Uri.parse("https://live.douyin.com/webcast/feed/").replace(
       scheme: "https",
       port: 443,
@@ -384,6 +393,8 @@ class DouyinSite implements LiveSite {
       throw CoreError("抖音推荐流接口返回异常");
     }
     var items = <LiveRoomItem>[];
+    // 同一批数据内部也可能重复，这里同时做批内与跨页去重。
+    var seenInPage = <String>{};
     for (var entry in feedData) {
       var room = entry is Map ? entry["data"] : null;
       if (room is! Map) {
@@ -393,11 +404,17 @@ class DouyinSite implements LiveSite {
       if (owner is! Map) {
         continue;
       }
+      // feed 条目外层的 rid 是推荐流自身的 id，房间号在 owner.web_rid。
+      var roomId = owner["web_rid"].toString();
+      if (roomId.isEmpty ||
+          !seenInPage.add(roomId) ||
+          !_recommendRoomIds.add(roomId)) {
+        continue;
+      }
       var coverUrls = room["cover"]?["url_list"];
       items.add(
         LiveRoomItem(
-          // feed 条目外层的 rid 是推荐流自身的 id，房间号在 owner.web_rid。
-          roomId: owner["web_rid"].toString(),
+          roomId: roomId,
           title: room["title"].toString(),
           cover: coverUrls is List && coverUrls.isNotEmpty
               ? coverUrls.first.toString()
