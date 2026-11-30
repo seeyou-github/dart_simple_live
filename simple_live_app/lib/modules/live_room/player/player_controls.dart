@@ -137,7 +137,9 @@ Widget buildPlayerTopBar(
               ),
             ),
             const PopupMenuItem(value: 2, child: Text("画面尺寸")),
-            const PopupMenuItem(value: 5, child: Text("悬浮窗")),
+            // 悬浮窗仅移动端可用，桌面端隐藏
+            if (Platform.isAndroid || Platform.isIOS)
+              const PopupMenuItem(value: 5, child: Text("悬浮窗")),
             // 桌面端应急入口：视频输出纹理异常（发白 / 花屏 / 卡帧）时重建一次
             if (!Platform.isAndroid && !Platform.isIOS)
               const PopupMenuItem(value: 6, child: Text("刷新画面")),
