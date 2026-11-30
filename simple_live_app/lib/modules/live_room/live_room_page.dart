@@ -101,7 +101,19 @@ class LiveRoomPage extends GetView<LiveRoomController> {
             ),
           );
         } else {
-          return buildPageUI();
+          // 非全屏返回也统一走 closePlayerPage：先把「画面尺寸 / 播放信息」
+          // 这类挂在 Root Overlay 上的弹窗关掉、把窗口全屏/小窗退掉，再 pop。
+          // 直接 pop 会让弹窗留在栈上，Navigator 状态错位后主页会整片黑。
+          return PopScope(
+            canPop: false,
+            onPopInvokedWithResult: (didPop, result) {
+              if (didPop) {
+                return;
+              }
+              controller.closePlayerPage();
+            },
+            child: buildPageUI(),
+          );
         }
       },
     );

@@ -1480,6 +1480,31 @@ ${stack ?? "无堆栈"}''');
     }
   }
 
+  /// 离开播放页：先把页面相关的浮层和窗口状态收干净，再 pop
+  ///
+  /// 直接 pop 会留下两类残留：
+  /// - 「更多 → 画面尺寸 / 播放信息」这类弹窗是用 `useSystem` 挂在 Root
+  ///   Overlay 上的，不随当前 route 一起销毁，页面 pop 之后它还在栈上，
+  ///   Navigator 状态就错位了（表现为主页黑屏）；
+  /// - 窗口全屏 / 小窗是直接改窗口的，pop 后主页会继承那个窗口状态。
+  /// 所以这里统一：全屏/小窗先退出；否则关掉所有自定义弹窗再 pop。
+  Future<void> closePlayerPage() async {
+    if (windowFullScreenState.value) {
+      exitWindowFullScreen();
+      return;
+    }
+    if (smallWindowState.value) {
+      exitSmallWindow();
+      return;
+    }
+    Log.d("关闭播放页");
+    await SmartDialog.dismiss(status: SmartStatus.allCustom);
+    if (isClosed) {
+      return;
+    }
+    Get.back();
+  }
+
   /// 桌面端：最小化
   @override
   void onWindowMinimize() {

@@ -22,8 +22,11 @@ void _exitPlayerWindowMode(LiveRoomController controller) {
     controller.exitWindowFullScreen();
   } else if (controller.smallWindowState.value) {
     controller.exitSmallWindow();
-  } else {
+  } else if (controller.fullScreenState.value) {
     controller.exitFull();
+  } else {
+    // 非全屏（默认播放页）：返回按钮要真正离开这个页面
+    controller.closePlayerPage();
   }
 }
 
