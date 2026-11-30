@@ -30,7 +30,6 @@ import 'package:simple_live_app/widgets/settings/settings_card.dart';
 import 'package:simple_live_app/widgets/settings/settings_switch.dart';
 import 'package:simple_live_core/simple_live_core.dart';
 import 'package:url_launcher/url_launcher_string.dart';
-import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:window_manager/window_manager.dart';
 
 /// 聊天列表条目：普通聊天 / 系统消息，或 SC 醒目留言卡片
@@ -216,8 +215,7 @@ class LiveRoomController extends PlayerController
       }
       SmartDialog.showToast("定时关闭：已暂停视频");
     } else {
-      await WakelockPlus.disable();
-      exit(0);
+      await Utils.exitApp();
     }
   }
 
@@ -232,8 +230,7 @@ class LiveRoomController extends PlayerController
       countdown.value -= 1;
       if (countdown.value <= 0) {
         timer = Timer(const Duration(seconds: 10), () async {
-          await WakelockPlus.disable();
-          exit(0);
+          await Utils.exitApp();
         });
         autoExitTimer?.cancel();
         var delay = await Utils.showAlertDialog("定时关闭已到时,是否延迟关闭?",
@@ -245,8 +242,7 @@ class LiveRoomController extends PlayerController
           setAutoExit();
         } else {
           delayAutoExit.value = false;
-          await WakelockPlus.disable();
-          exit(0);
+          await Utils.exitApp();
         }
       }
     });

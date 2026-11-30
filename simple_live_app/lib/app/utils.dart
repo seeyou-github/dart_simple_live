@@ -8,6 +8,8 @@ import 'package:remixicon/remixicon.dart';
 import 'package:simple_live_app/app/app_style.dart';
 import 'package:intl/intl.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:wakelock_plus/wakelock_plus.dart';
+import 'package:window_manager/window_manager.dart';
 
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -327,6 +329,24 @@ class Utils {
       ),
     );
     return result;
+  }
+
+  /// 安全退出 APP
+  ///
+  /// 桌面端不能用 dart:io 的 exit()：它会直接 ExitProcess，绕过窗口消息循环，
+  /// 播放器的 native 线程来不及释放，Windows 上会弹出「快速异常检测失败」。
+  /// 这里改走 windowManager.destroy()（Windows 实现为 PostQuitMessage），
+  /// 让 Flutter 引擎和插件按正常流程关闭；移动端仍走 exit()。
+  static Future<void> exitApp() async {
+    try {
+      // 释放常亮失败不能阻塞退出
+      await WakelockPlus.disable().timeout(const Duration(seconds: 1));
+    } catch (_) {}
+    if (!Platform.isAndroid && !Platform.isIOS) {
+      await windowManager.destroy();
+      return;
+    }
+    exit(0);
   }
 
   static Future showStatement() async {

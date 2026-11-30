@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:simple_live_app/app/constant.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/sites.dart';
+import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/services/local_storage_service.dart';
 
 import 'package:flutter/material.dart';
@@ -498,8 +498,7 @@ class AppSettingsController extends GetxController {
       return;
     }
     if (autoExitAction.value == 1) {
-      await WakelockPlus.disable();
-      exit(0);
+      await Utils.exitApp();
     }
   }
 
