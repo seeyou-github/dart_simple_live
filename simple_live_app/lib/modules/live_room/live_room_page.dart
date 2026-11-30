@@ -112,10 +112,20 @@ class LiveRoomPage extends GetView<LiveRoomController> {
   Widget buildPageUI() {
     return OrientationBuilder(
       builder: (context, orientation) {
+        final body = orientation == Orientation.portrait
+            ? buildPhoneUI(context)
+            : buildTabletUI(context);
         return Scaffold(
-          body: orientation == Orientation.portrait
-              ? buildPhoneUI(context)
-              : buildTabletUI(context),
+          // edgeToEdge 下内容会延伸到状态栏，仅非全屏页顶部退避状态栏
+          body: Platform.isAndroid
+              ? SafeArea(
+                  top: true,
+                  bottom: false,
+                  left: false,
+                  right: false,
+                  child: body,
+                )
+              : body,
         );
       },
     );
