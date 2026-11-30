@@ -332,7 +332,7 @@ class LiveRoomPage extends GetView<LiveRoomController> {
               visible: controller.disableAutoScroll.value,
               child: Positioned(
                 right: 12,
-                bottom: 12,
+                bottom: Platform.isAndroid || Platform.isIOS ? 64 : 12,
                 child: ElevatedButton.icon(
                   onPressed: () {
                     controller.disableAutoScroll.value = false;
@@ -343,6 +343,28 @@ class LiveRoomPage extends GetView<LiveRoomController> {
                 ),
               ),
             ),
+            // 移动端非全屏时，聊天区右下角的悬浮全屏按钮（仅图标）
+            if (Platform.isAndroid || Platform.isIOS)
+              Positioned(
+                right: 12,
+                bottom: 12,
+                child: InkWell(
+                  onTap: controller.enterFullScreen,
+                  child: Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      color: Colors.black54,
+                      borderRadius: AppStyle.radius24,
+                    ),
+                    child: const Icon(
+                      Remix.fullscreen_line,
+                      color: Colors.white,
+                      size: 22,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
