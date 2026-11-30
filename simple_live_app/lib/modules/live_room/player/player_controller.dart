@@ -97,6 +97,11 @@ mixin PlayerStateMixin on PlayerMixin {
   void toggleDanmaku() {
     var settings = AppSettingsController.instance;
     settings.danmuRuntimeEnable.value = !settings.danmuRuntimeEnable.value;
+    // 关闭弹幕后悬浮聊天重新挂载（正序列表从顶部开始），需对齐到最新消息
+    if (canShowFloatingChat) {
+      floatingChatDisableAutoScroll.value = false;
+      scheduleFloatingChatScrollToLatest();
+    }
   }
 
   /// 是否显示控制器
@@ -118,17 +123,17 @@ mixin PlayerStateMixin on PlayerMixin {
   static const double _floatingChatFollowTolerance = 24;
 
   /// 悬浮聊天滚动监听：离开最新端暂停跟随，回到最新端恢复跟随。
-  /// 列表为正序（最新消息在最底部），因此按「距底部距离」判断：
-  /// 上滚看历史时距底部变大，不会像倒序列表那样被新消息推移内容。
+  /// 列表已改为正序（最新消息在最底部），因此按「距底部距离」判断，
+  /// 上滚看历史时 pixels 变小、距底部变大，不会被误判成在跟随。
   void onFloatingChatScroll() {
     if (!floatingChatScrollController.hasClients) return;
     final position = floatingChatScrollController.position;
-    final reading =
-        position.maxScrollExtent - position.pixels > _floatingChatFollowTolerance;
+    final reading = position.maxScrollExtent - position.pixels >
+        _floatingChatFollowTolerance;
     if (reading == floatingChatDisableAutoScroll.value) return;
     floatingChatDisableAutoScroll.value = reading;
     if (reading) {
-      // 翻看历史时不自动收起：列表一旦被隐藏，重新挂载会跳回最新消息
+      // 翻看历史时不自动收起，避免列表在用户眼前消失、阅读位置也一并丢失
       floatingChatHideTimer?.cancel();
       floatingChatHideTimer = null;
     } else {
@@ -145,10 +150,10 @@ mixin PlayerStateMixin on PlayerMixin {
     position.jumpTo(position.maxScrollExtent);
   }
 
-  /// 是否已安排「滚动到最新」的下一帧任务
+  /// 悬浮聊天是否已安排「滚动到最新」的下一帧任务
   bool _floatingChatScrollTaskPending = false;
 
-  /// 等布局完成后再滚到最新：新消息高度只有布局后才是准确的。
+  /// 等这一帧布局完成后再滚到最新：新消息的高度只有布局后才是准确的。
   /// 懒加载列表的总高度是估算值，一次 jump 常停在最后几条之前，
   /// 因此连续几帧校正，直到真正贴底（最多 3 帧）。
   void scheduleFloatingChatScrollToLatest({int attempts = 3}) {
@@ -169,7 +174,7 @@ mixin PlayerStateMixin on PlayerMixin {
   void resumeFloatingChatAutoScroll() {
     floatingChatDisableAutoScroll.value = false;
     floatingChatScrollToLatest(force: true);
-    // 若还有消息未完成布局，下一帧再对齐（已贴底时是空操作）
+    // 若还有消息未完成布局，下一帧再对齐一次（已到底部时是空操作）
     scheduleFloatingChatScrollToLatest();
   }
 
@@ -388,10 +393,7 @@ mixin PlayerStateMixin on PlayerMixin {
     if (AppSettingsController.instance.floatingChatUserClosed.value) {
       return;
     }
-    // 列表从隐藏恢复时位置回到最新端，同步重置跟随状态
-    if (!floatingChatVisible.value) {
-      floatingChatDisableAutoScroll.value = false;
-    }
+    // 列表常驻挂载，滚动位置会保留，无需在恢复显示时重置跟随状态
     floatingChatVisible.value = true;
     resetFloatingChatHideTimer();
     // 用户已上滚查看历史时不打断，否则新消息后滚动到最新

@@ -145,48 +145,52 @@ Widget buildPlayerTopBar(
 Widget _buildFloatingChatList(LiveRoomController controller) {
   return Stack(
     children: [
-      ListView.builder(
-        controller: controller.floatingChatScrollController,
-        // 倒序排列，最新消息在最底部，且列表默认停在底部
-        reverse: true,
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        itemCount: controller.messages.length,
-        itemBuilder: (_, i) {
-          final item = controller.messages[controller.messages.length - 1 - i];
-          final message = item.message?.message ?? item.superChat?.message ?? "";
-          final userName = item.message?.userName ?? item.superChat?.userName ?? "";
-          return Obx(
-            () {
-              final showName =
-                  AppSettingsController.instance.chatShowUserName.value;
-              // widthFactor=1 让圆角背景只包裹文字本身，而不是撑满整行
-              return Align(
-                alignment: Alignment.centerLeft,
-                widthFactor: 1,
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: Colors.black.withAlpha(60),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: Text(
-                    showName && userName.isNotEmpty
-                        ? "$userName：$message"
-                        : message,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Color(0xFFEEEEEE),
-                      fontSize: 14,
+      // 正序列表（旧消息在上、最新消息在最底部），并用底对齐保证消息少时也贴着底部。
+      // 关键：新消息追加在末尾，不会推移已有内容，用户上滚看历史时位置才不会被顶走。
+      Align(
+        alignment: Alignment.bottomCenter,
+        child: ListView.builder(
+          controller: controller.floatingChatScrollController,
+          shrinkWrap: true,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          itemCount: controller.messages.length,
+          itemBuilder: (_, i) {
+            final item = controller.messages[i];
+            final message = item.message?.message ?? item.superChat?.message ?? "";
+            final userName = item.message?.userName ?? item.superChat?.userName ?? "";
+            return Obx(
+              () {
+                final showName =
+                    AppSettingsController.instance.chatShowUserName.value;
+                // widthFactor=1 让圆角背景只包裹文字本身，而不是撑满整行
+                return Align(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: 1,
+                  child: Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withAlpha(60),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      showName && userName.isNotEmpty
+                          ? "$userName：$message"
+                          : message,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Color(0xFFEEEEEE),
+                        fontSize: 14,
+                      ),
                     ),
                   ),
-                ),
-              );
-            },
-          );
-        },
+                );
+              },
+            );
+          },
+        ),
       ),
       // 用户上滚查看历史时显示向下箭头，点击回到最新消息
       Obx(
@@ -546,9 +550,15 @@ Widget buildFullControls(
                       right: 0,
                       bottom: 0,
                       height: screenHeight * 0.3,
-                      child: controller.floatingChatVisible.value
-                          ? _buildFloatingChatList(controller)
-                          : const SizedBox.shrink(),
+                      // 常驻挂载，显隐只切换是否绘制：滚动位置得以保留，
+                      // 重新出现时不会先闪一帧旧消息再跳到最新
+                      child: Visibility(
+                        visible: controller.floatingChatVisible.value,
+                        maintainState: true,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        child: _buildFloatingChatList(controller),
+                      ),
                     ),
                   ],
                 ),
