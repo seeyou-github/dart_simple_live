@@ -308,7 +308,7 @@ mixin PlayerStateMixin on PlayerMixin {
   void resetHideControlsTimer() {
     hideControlsTimer?.cancel();
 
-    hideControlsTimer = Timer(const Duration(seconds: 5), hideControls);
+    hideControlsTimer = Timer(const Duration(seconds: 8), hideControls);
   }
 
   /// 是否可以显示悬浮聊天：仅移动端竖屏直播全屏、弹幕关闭、非音频模式时
