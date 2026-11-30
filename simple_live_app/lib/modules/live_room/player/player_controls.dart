@@ -185,7 +185,7 @@ Widget _buildFloatingChatList(LiveRoomController controller) {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      color: Color(0xFFCCCCCC),
+                      color: Color(0xFFEEEEEE),
                       fontSize: 14,
                     ),
                   ),
