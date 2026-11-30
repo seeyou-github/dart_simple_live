@@ -106,6 +106,15 @@ class LocalStorageService extends GetxService {
   /// 需要一个不同的 key，因为用户在房间内设置的倒计时和全局的可能不同。
   static const String kRoomAutoExitDuration = "RoomAutoExitDuration";
 
+  /// 定时关闭结束动作：0=暂停视频，1=退出APP
+  static const String kAutoExitAction = "AutoExitAction";
+
+  /// 定时关闭时是否额外等待视频播放完毕
+  static const String kAutoExitWaitVideoEnd = "AutoExitWaitVideoEnd";
+
+  /// 定时关闭到期时间戳（毫秒），0 表示未启用
+  static const String kAutoExitEndAt = "AutoExitEndAt";
+
   /// 播放器兼容模式
   static const String kPlayerCompatMode = "PlayerCompatMode";
 

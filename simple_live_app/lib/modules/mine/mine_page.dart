@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:remixicon/remixicon.dart';
 import 'package:simple_live_app/app/app_style.dart';
+import 'package:simple_live_app/app/controller/app_settings_controller.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/routes/route_path.dart';
@@ -87,6 +88,18 @@ class MinePage extends StatelessWidget {
                   Remix.timer_2_line,
                   "定时关闭",
                   RoutePath.kSettingsAutoExit,
+                  subtitle: Obx(
+                    () {
+                      final settings = AppSettingsController.instance;
+                      if (!settings.autoExitEnable.value ||
+                          settings.autoExitRemaining.value <= 0) {
+                        return const SizedBox.shrink();
+                      }
+                      return Text(
+                        "倒计时: ${Utils.formatCountdown(settings.autoExitRemaining.value)}",
+                      );
+                    },
+                  ),
                 ),
                 AppStyle.divider,
                 _buildMenuItem(
@@ -120,10 +133,16 @@ class MinePage extends StatelessWidget {
     );
   }
 
-  Widget _buildMenuItem(IconData icon, String title, String route) {
+  Widget _buildMenuItem(
+    IconData icon,
+    String title,
+    String route, {
+    Widget? subtitle,
+  }) {
     return ListTile(
       leading: Icon(icon),
       title: Text(title),
+      subtitle: subtitle,
       trailing: const Icon(Icons.chevron_right, color: Colors.grey),
       onTap: () {
         Get.toNamed(route);

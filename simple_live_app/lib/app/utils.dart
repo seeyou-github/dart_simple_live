@@ -387,6 +387,17 @@ class Utils {
     return num.toString();
   }
 
+  /// 定时关闭倒计时格式化：秒 -> mm:ss（超过 1 小时显示 hh:mm:ss）
+  static String formatCountdown(int seconds) {
+    if (seconds < 0) seconds = 0;
+    final h = seconds ~/ 3600;
+    final m = (seconds % 3600) ~/ 60;
+    final s = seconds % 60;
+    final mm = m.toString().padLeft(2, "0");
+    final ss = s.toString().padLeft(2, "0");
+    return h > 0 ? "${h.toString().padLeft(2, "0")}:$mm:$ss" : "$mm:$ss";
+  }
+
   /// 检查相册权限
   static Future<bool> checkPhotoPermission() async {
     try {

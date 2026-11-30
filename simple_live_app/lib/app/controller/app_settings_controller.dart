@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:io';
 
+import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:simple_live_app/app/constant.dart';
 import 'package:simple_live_app/app/log.dart';
 import 'package:simple_live_app/app/sites.dart';
@@ -85,6 +87,13 @@ class AppSettingsController extends GetxController {
     roomAutoExitDuration.value = LocalStorageService.instance
         .getValue(LocalStorageService.kRoomAutoExitDuration, 60);
 
+    autoExitAction.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kAutoExitAction, 0);
+    autoExitWaitVideoEnd.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kAutoExitWaitVideoEnd, false);
+    autoExitEndAt.value = LocalStorageService.instance
+        .getValue(LocalStorageService.kAutoExitEndAt, 0);
+
     playerCompatMode.value = LocalStorageService.instance
         .getValue(LocalStorageService.kPlayerCompatMode, false);
 
@@ -169,6 +178,7 @@ class AppSettingsController extends GetxController {
 
     initSiteSort();
     initHomeSort();
+    initAutoExitTimer();
 
     super.onInit();
   }
@@ -406,6 +416,120 @@ class AppSettingsController extends GetxController {
     roomAutoExitDuration.value = e;
     LocalStorageService.instance
         .setValue(LocalStorageService.kRoomAutoExitDuration, e);
+  }
+
+  /// 定时关闭结束动作：0=暂停视频，1=退出APP
+  var autoExitAction = 0.obs;
+  void setAutoExitAction(int e) {
+    autoExitAction.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kAutoExitAction, e);
+  }
+
+  /// 定时关闭到期时是否额外等待视频播放完毕
+  var autoExitWaitVideoEnd = false.obs;
+  void setAutoExitWaitVideoEnd(bool e) {
+    autoExitWaitVideoEnd.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kAutoExitWaitVideoEnd, e);
+  }
+
+  /// 定时关闭到期时间戳（毫秒），0 表示未启动
+  var autoExitEndAt = 0.obs;
+  void setAutoExitEndAt(int e) {
+    autoExitEndAt.value = e;
+    LocalStorageService.instance
+        .setValue(LocalStorageService.kAutoExitEndAt, e);
+  }
+
+  /// 剩余秒数：设置页、播放器菜单、我的页面共用
+  var autoExitRemaining = 0.obs;
+
+  Timer? _autoExitTicker;
+
+  /// 到时回调：直播间存在时接管具体动作；否则按设置退出 APP
+  Future<void> Function()? onAutoExitTimeout;
+
+  void initAutoExitTimer() {
+    if (!autoExitEnable.value) {
+      autoExitRemaining.value = 0;
+      return;
+    }
+    if (autoExitEndAt.value <= DateTime.now().millisecondsSinceEpoch) {
+      // 兼容旧配置：开关开着但没有到期时间时按当前时长重新开始
+      startAutoExit(autoExitDuration.value);
+      return;
+    }
+    _startAutoExitTicker();
+  }
+
+  void _startAutoExitTicker() {
+    _autoExitTicker?.cancel();
+    _updateAutoExitRemaining();
+    _autoExitTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      _updateAutoExitRemaining();
+    });
+  }
+
+  void _updateAutoExitRemaining() {
+    final endAt = autoExitEndAt.value;
+    if (endAt <= 0) {
+      autoExitRemaining.value = 0;
+      return;
+    }
+    final seconds =
+        ((endAt - DateTime.now().millisecondsSinceEpoch) / 1000).ceil();
+    if (seconds <= 0) {
+      autoExitRemaining.value = 0;
+      _autoExitTicker?.cancel();
+      _autoExitTicker = null;
+      setAutoExitEndAt(0);
+      setAutoExitEnable(false);
+      _onAutoExitReached();
+      return;
+    }
+    autoExitRemaining.value = seconds;
+  }
+
+  Future<void> _onAutoExitReached() async {
+    final handler = onAutoExitTimeout;
+    if (handler != null) {
+      await handler();
+      return;
+    }
+    if (autoExitAction.value == 1) {
+      await WakelockPlus.disable();
+      exit(0);
+    }
+  }
+
+  /// 启动或重置定时关闭，[minutes] 为分钟数
+  void startAutoExit(int minutes) {
+    if (minutes <= 0) {
+      clearAutoExit();
+      return;
+    }
+    setAutoExitEnable(true);
+    setAutoExitDuration(minutes);
+    final endAt = DateTime.now().millisecondsSinceEpoch + minutes * 60 * 1000;
+    setAutoExitEndAt(endAt);
+    autoExitRemaining.value = minutes * 60;
+    _startAutoExitTicker();
+  }
+
+  /// 清除定时关闭
+  void clearAutoExit() {
+    _autoExitTicker?.cancel();
+    _autoExitTicker = null;
+    autoExitRemaining.value = 0;
+    setAutoExitEndAt(0);
+    setAutoExitEnable(false);
+  }
+
+  @override
+  void onClose() {
+    _autoExitTicker?.cancel();
+    super.onClose();
   }
 
   var playerCompatMode = false.obs;

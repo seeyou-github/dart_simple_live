@@ -188,15 +188,36 @@ class LiveRoomController extends PlayerController
   }
 
   /// 初始化自动关闭倒计时
+  ///
+  /// 倒计时统一由 AppSettingsController 维护，直播间只接管到时后的具体动作。
   void initAutoExit() {
-    if (AppSettingsController.instance.autoExitEnable.value) {
-      autoExitEnable.value = true;
-      autoExitMinutes.value =
-          AppSettingsController.instance.autoExitDuration.value;
-      setAutoExit();
+    final settings = AppSettingsController.instance;
+    autoExitEnable.value = settings.autoExitEnable.value;
+    autoExitMinutes.value = settings.autoExitEnable.value
+        ? settings.autoExitDuration.value
+        : settings.roomAutoExitDuration.value;
+    countdown.value = settings.autoExitRemaining.value;
+    settings.onAutoExitTimeout = _handleAutoExitTimeout;
+  }
+
+  /// 定时关闭到时：按设置暂停视频或退出 APP
+  Future<void> _handleAutoExitTimeout() async {
+    final settings = AppSettingsController.instance;
+    if (settings.autoExitWaitVideoEnd.value) {
+      // 直播流通常不会结束，最多额外等待 60 秒兜底
+      final deadline = DateTime.now().add(const Duration(seconds: 60));
+      while (player.state.playing && DateTime.now().isBefore(deadline)) {
+        await Future.delayed(const Duration(seconds: 1));
+      }
+    }
+    if (settings.autoExitAction.value == 0) {
+      if (player.state.playing) {
+        await player.pause();
+      }
+      SmartDialog.showToast("定时关闭：已暂停视频");
     } else {
-      autoExitMinutes.value =
-          AppSettingsController.instance.roomAutoExitDuration.value;
+      await WakelockPlus.disable();
+      exit(0);
     }
   }
 
@@ -1514,6 +1535,10 @@ ${error?.stackTrace}''');
     scrollController.removeListener(scrollListener);
     _chatMessagesSubscription?.cancel();
     autoExitTimer?.cancel();
+    if (AppSettingsController.instance.onAutoExitTimeout ==
+        _handleAutoExitTimeout) {
+      AppSettingsController.instance.onAutoExitTimeout = null;
+    }
 
     liveDanmaku.stop();
     danmakuController = null;

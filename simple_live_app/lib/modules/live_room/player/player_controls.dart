@@ -11,6 +11,7 @@ import 'package:simple_live_app/app/sites.dart';
 import 'package:simple_live_app/app/utils.dart';
 import 'package:simple_live_app/modules/live_room/live_room_controller.dart';
 import 'package:simple_live_app/modules/settings/danmu_settings_page.dart';
+import 'package:simple_live_app/routes/route_path.dart';
 import 'package:simple_live_app/services/follow_service.dart';
 import 'package:simple_live_app/widgets/desktop_refresh_button.dart';
 import 'package:simple_live_app/widgets/follow_user_item.dart';
@@ -105,7 +106,7 @@ Widget buildPlayerTopBar(
                 controller.showDanmuShield();
                 break;
               case 1:
-                controller.showAutoExitSheet();
+                Get.toNamed(RoutePath.kSettingsAutoExit);
                 break;
               case 2:
                 showPlayerSettings(controller);
@@ -118,12 +119,32 @@ Widget buildPlayerTopBar(
                 break;
             }
           },
-          itemBuilder: (context) => const [
-            PopupMenuItem(value: 0, child: Text("关键词屏蔽")),
-            PopupMenuItem(value: 1, child: Text("定时关闭")),
-            PopupMenuItem(value: 2, child: Text("画面尺寸")),
-            PopupMenuItem(value: 3, child: Text("复制链接")),
-            PopupMenuItem(value: 4, child: Text("播放信息")),
+          itemBuilder: (context) => [
+            const PopupMenuItem(value: 0, child: Text("关键词屏蔽")),
+            PopupMenuItem(
+              value: 1,
+              child: Obx(
+                () {
+                  final settings = AppSettingsController.instance;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text("定时关闭"),
+                      if (settings.autoExitEnable.value &&
+                          settings.autoExitRemaining.value > 0)
+                        Text(
+                          "倒计时: ${Utils.formatCountdown(settings.autoExitRemaining.value)}",
+                          style: Get.textTheme.bodySmall,
+                        ),
+                    ],
+                  );
+                },
+              ),
+            ),
+            const PopupMenuItem(value: 2, child: Text("画面尺寸")),
+            const PopupMenuItem(value: 3, child: Text("复制链接")),
+            const PopupMenuItem(value: 4, child: Text("播放信息")),
           ],
         ),
       ],
