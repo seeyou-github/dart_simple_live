@@ -220,6 +220,57 @@ Widget _buildFloatingChatList(LiveRoomController controller) {
   );
 }
 
+/// 音频模式占位卡片（移动端与桌面端共用）
+///
+/// 移动端：关闭了视频解码，所以提示"已暂停画面解码"；
+/// 桌面端：视频轨道仍在解码（避免 vid 切换重建纹理导致白屏），
+/// 只是不显示画面，所以提示"已隐藏画面"，不谎报省了解码。
+Widget buildAudioModePlaceholder(
+  LiveRoomController controller, {
+  required String hint,
+}) {
+  return Container(
+    color: Colors.black,
+    alignment: Alignment.center,
+    child: Padding(
+      padding: AppStyle.edgeInsetsA24,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Remix.music_2_line,
+            size: 56,
+            color: Colors.white70,
+          ),
+          AppStyle.vGap12,
+          const Text(
+            "音频模式",
+            style: TextStyle(color: Colors.white, fontSize: 16),
+          ),
+          AppStyle.vGap4,
+          Text(
+            "${controller.detail.value?.userName ?? ""}："
+            "${controller.detail.value?.title ?? ""}",
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: const TextStyle(
+              color: Colors.white54,
+              fontSize: 12,
+            ),
+          ),
+          AppStyle.vGap4,
+          Text(
+            hint,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white38, fontSize: 12),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
 /// 音频模式下的画面占位
 ///
 /// 音频模式会关闭视频解码（mpv `vid=no`），画面不再刷新：
@@ -238,41 +289,9 @@ Widget buildAudioModeBackdrop(LiveRoomController controller) {
           return const SizedBox.shrink();
         }
         return IgnorePointer(
-          child: ColoredBox(
-            color: Colors.black,
-            child: Center(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(
-                    Remix.music_2_line,
-                    size: 44,
-                    color: Colors.white24,
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    "音频模式 · 仅播放声音",
-                    style: TextStyle(color: Colors.white54, fontSize: 13),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    controller.detail.value?.title ?? "",
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white24,
-                      fontSize: 11,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  const Text(
-                    "窗口回到前台自动恢复画面",
-                    style: TextStyle(color: Colors.white24, fontSize: 10),
-                  ),
-                ],
-              ),
-            ),
+          child: buildAudioModePlaceholder(
+            controller,
+            hint: "已隐藏画面，仅播放声音",
           ),
         );
       }),
@@ -345,44 +364,9 @@ Widget buildAudioModeBackdrop(LiveRoomController controller) {
         if (!controller.audioMode.value) {
           return const SizedBox.shrink();
         }
-        return Container(
-          color: Colors.black,
-          alignment: Alignment.center,
-          child: Padding(
-            padding: AppStyle.edgeInsetsA24,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(
-                  Remix.music_2_line,
-                  size: 56,
-                  color: Colors.white70,
-                ),
-                AppStyle.vGap12,
-                const Text(
-                  "音频模式",
-                  style: TextStyle(color: Colors.white, fontSize: 16),
-                ),
-                AppStyle.vGap4,
-                Text(
-                  "${controller.detail.value?.userName ?? ""}："
-                  "${controller.detail.value?.title ?? ""}",
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.white54,
-                    fontSize: 12,
-                  ),
-                ),
-                AppStyle.vGap4,
-                const Text(
-                  "已暂停画面解码，仅播放声音",
-                  style: TextStyle(color: Colors.white38, fontSize: 12),
-                ),
-              ],
-            ),
-          ),
+        return buildAudioModePlaceholder(
+          controller,
+          hint: "已暂停画面解码，仅播放声音",
         );
       },
     ),
