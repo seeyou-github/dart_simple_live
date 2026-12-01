@@ -782,11 +782,33 @@ class DouyinSite implements LiveSite {
       header: requestHeader,
     );
 
-    if (result is! Map) {
-      throw Exception("抖音接口返回格式异常");
+    // 2026-12 实测：enter 接口带上 a_bogus 后可能返回 200 + 空 body
+    // （Dio 解析结果为 null），而无签名请求正常返回房间数据。
+    // 这里先信任带签名的结果，异常时无签名重试一次，再由上层决定是否回退网页解析。
+    if (!_isValidEnterResult(result)) {
+      _logDebug("抖音 enter 接口带签名返回空数据，尝试无签名重试");
+      result = await HttpClient.instance.getJson(
+        uri.toString(),
+        header: requestHeader,
+      );
+    }
+
+    if (!_isValidEnterResult(result)) {
+      throw CoreError("抖音直播间接口返回空数据，可能已触发访问限制");
     }
 
     return result["data"];
+  }
+
+  bool _isValidEnterResult(dynamic result) {
+    if (result is! Map) {
+      return false;
+    }
+    final data = result["data"];
+    if (data is! Map || data["data"] is! List) {
+      return false;
+    }
+    return true;
   }
 
   /// 通过roomId获取直播间信息
@@ -807,6 +829,49 @@ class DouyinSite implements LiveSite {
     return result;
   }
 
+  /// sdk_key 对应的 flv/hls 地址键，优先按名字匹配，匹配不到再按清晰度等级排位。
+  List<String> _qualityKeysForSdk(String? sdkKey) {
+    switch (sdkKey) {
+      case 'origin':
+        return const ['FULL_HD1', 'ORIGIN', 'UHD'];
+      case 'uhd':
+        return const ['UHD', 'FULL_HD1'];
+      case 'hd':
+        return const ['HD1', 'HD'];
+      case 'sd':
+        return const ['SD1', 'SD'];
+      case 'ld':
+        return const ['LD1', 'LD'];
+      case 'ao':
+        return const ['AO1', 'AO'];
+      default:
+        return const [];
+    }
+  }
+
+  String? _urlForKeys(Map entries, List<String> keys) {
+    for (final key in keys) {
+      for (final entry in entries.entries) {
+        if (entry.key.toString().toUpperCase() == key) {
+          final value = entry.value;
+          if (value is String && value.isNotEmpty) {
+            return value;
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  String? _urlAtIndex(Map entries, int index) {
+    if (entries.isEmpty) {
+      return null;
+    }
+    final bounded = index.clamp(0, entries.length - 1).toInt();
+    final value = entries.values.elementAt(bounded);
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
   @override
   Future<List<LivePlayQuality>> getPlayQualites({
     required LiveRoomDetail detail,
@@ -814,7 +879,8 @@ class DouyinSite implements LiveSite {
     List<LivePlayQuality> qualities = [];
 
     try {
-      var liveCoreData = detail.data["live_core_sdk_data"];
+      final streamInfo = detail.data is Map ? detail.data as Map : const {};
+      var liveCoreData = streamInfo["live_core_sdk_data"];
 
       if (liveCoreData == null) {
         return qualities;
@@ -827,64 +893,151 @@ class DouyinSite implements LiveSite {
       }
 
       var options = pullData["options"];
-
-      var qulityList = options?["qualities"];
-
+      var qualityList = options?["qualities"];
       var streamData = pullData["stream_data"]?.toString() ?? "";
 
-      if (!streamData.startsWith('{')) {
-        var flvList = (detail.data["flv_pull_url"] as Map).values
-            .cast<String>()
-            .toList();
-        var hlsList = (detail.data["hls_pull_url_map"] as Map).values
-            .cast<String>()
-            .toList();
-        for (var quality in qulityList) {
-          int level = quality["level"];
+      if (streamData.startsWith('{')) {
+        var qualityData = json.decode(streamData)["data"] as Map;
+        final rawQualities = qualityList is List ? qualityList : <dynamic>[];
+
+        for (var quality in rawQualities) {
+          if (quality is! Map) {
+            continue;
+          }
           List<String> urls = [];
-          var flvIndex = flvList.length - level;
-          if (flvIndex >= 0 && flvIndex < flvList.length) {
-            urls.add(flvList[flvIndex]);
+          final sdkKey = quality["sdk_key"]?.toString();
+          final streamUrls = sdkKey == null ? null : qualityData[sdkKey];
+
+          if (streamUrls is Map) {
+            final main = streamUrls["main"];
+            if (main is Map) {
+              final flvUrl = main["flv"]?.toString();
+              final hlsUrl = main["hls"]?.toString();
+              if (flvUrl != null && flvUrl.isNotEmpty) {
+                urls.add(flvUrl);
+              }
+              if (hlsUrl != null && hlsUrl.isNotEmpty) {
+                urls.add(hlsUrl);
+              }
+            }
           }
-          var hlsIndex = hlsList.length - level;
-          if (hlsIndex >= 0 && hlsIndex < hlsList.length) {
-            urls.add(hlsList[hlsIndex]);
-          }
-          var qualityItem = LivePlayQuality(
-            quality: quality["name"],
-            sort: level,
-            data: urls,
-          );
+
           if (urls.isNotEmpty) {
-            qualities.add(qualityItem);
+            qualities.add(
+              LivePlayQuality(
+                quality: quality["name"]?.toString() ?? sdkKey ?? "默认",
+                sort: asT<int?>(quality["level"]) ?? 0,
+                data: urls,
+              ),
+            );
+          }
+        }
+
+        // 极端情况下 options 没有 qualities，直接从 stream_data 里列地址。
+        if (qualities.isEmpty && qualityData["data"] is Map) {
+          final data = qualityData["data"] as Map;
+          var sort = data.length;
+          for (final key in data.keys) {
+            final main = data[key]?["main"];
+            if (main is! Map) {
+              continue;
+            }
+            List<String> urls = [];
+            final flvUrl = main["flv"]?.toString();
+            final hlsUrl = main["hls"]?.toString();
+            if (flvUrl != null && flvUrl.isNotEmpty) {
+              urls.add(flvUrl);
+            }
+            if (hlsUrl != null && hlsUrl.isNotEmpty) {
+              urls.add(hlsUrl);
+            }
+            if (urls.isNotEmpty) {
+              qualities.add(
+                LivePlayQuality(
+                  quality: key.toString(),
+                  sort: sort--,
+                  data: urls,
+                ),
+              );
+            }
           }
         }
       } else {
-        var qualityData = json.decode(streamData)["data"] as Map;
+        // 网页 SSR 数据里 stream_data 只是 "$13" 占位符，
+        // 需要改用 flv_pull_url / hls_pull_url_map 生成地址。
+        final flvEntries = streamInfo["flv_pull_url"] is Map
+            ? streamInfo["flv_pull_url"] as Map
+            : const {};
+        final hlsEntries = streamInfo["hls_pull_url_map"] is Map
+            ? streamInfo["hls_pull_url_map"] as Map
+            : const {};
+        final rawQualities = qualityList is List ? qualityList : <dynamic>[];
 
-        for (var quality in qulityList) {
-          List<String> urls = [];
-
-          var flvUrl = qualityData[quality["sdk_key"]]?["main"]?["flv"]
-              ?.toString();
-
-          if (flvUrl != null && flvUrl.isNotEmpty) {
-            urls.add(flvUrl);
+        if (rawQualities.isEmpty) {
+          final keys = <String>[...flvEntries.keys.map((e) => e.toString())];
+          for (final key in hlsEntries.keys) {
+            if (!keys.contains(key.toString())) {
+              keys.add(key.toString());
+            }
           }
-          var hlsUrl = qualityData[quality["sdk_key"]]?["main"]?["hls"]
-              ?.toString();
-
-          if (hlsUrl != null && hlsUrl.isNotEmpty) {
-            urls.add(hlsUrl);
+          for (var i = 0; i < keys.length; i++) {
+            final key = keys[i];
+            List<String> urls = [];
+            final flvUrl = _urlForKeys(flvEntries, [key]);
+            final hlsUrl = _urlForKeys(hlsEntries, [key]);
+            if (flvUrl != null) urls.add(flvUrl);
+            if (hlsUrl != null) urls.add(hlsUrl);
+            if (urls.isNotEmpty) {
+              qualities.add(
+                LivePlayQuality(
+                  quality: key,
+                  sort: keys.length - i,
+                  data: urls,
+                ),
+              );
+            }
           }
+        } else {
+          // 等级只用来排序/兜底：该房间只有一条 FULL_HD1 而 quality.level=3，
+          // 旧逻辑算出 1-3=-2 导致没有任何可用地址。
+          final levels =
+              rawQualities
+                  .whereType<Map>()
+                  .map((q) => asT<int?>(q["level"]) ?? 0)
+                  .toSet()
+                  .toList()
+                ..sort();
 
-          var qualityItem = LivePlayQuality(
-            quality: quality["name"],
-            sort: quality["level"],
-            data: urls,
-          );
-          if (urls.isNotEmpty) {
-            qualities.add(qualityItem);
+          for (var quality in rawQualities) {
+            if (quality is! Map) {
+              continue;
+            }
+            final sdkKey = quality["sdk_key"]?.toString();
+            final level = asT<int?>(quality["level"]) ?? 0;
+            final rank = levels.indexOf(level);
+            final flvIndex = flvEntries.length - 1 - rank;
+            final hlsIndex = hlsEntries.length - 1 - rank;
+            final matchedKeys = _qualityKeysForSdk(sdkKey);
+
+            List<String> urls = [];
+            final flvUrl =
+                _urlForKeys(flvEntries, matchedKeys) ??
+                _urlAtIndex(flvEntries, flvIndex);
+            final hlsUrl =
+                _urlForKeys(hlsEntries, matchedKeys) ??
+                _urlAtIndex(hlsEntries, hlsIndex);
+            if (flvUrl != null) urls.add(flvUrl);
+            if (hlsUrl != null) urls.add(hlsUrl);
+
+            if (urls.isNotEmpty) {
+              qualities.add(
+                LivePlayQuality(
+                  quality: quality["name"]?.toString() ?? sdkKey ?? "默认",
+                  sort: level,
+                  data: urls,
+                ),
+              );
+            }
           }
         }
       }
@@ -892,8 +1045,6 @@ class DouyinSite implements LiveSite {
       CoreLog.error(e);
       CoreLog.error(stackTrace);
     }
-    // var qualityData = json.decode(
-    //     detail.data["live_core_sdk_data"]["pull_data"]["stream_data"])["data"];
 
     qualities.sort((a, b) => b.sort.compareTo(a.sort));
     _logDebug("获取到的画质列表: ${qualities.map((q) => q.quality).toList()}");
