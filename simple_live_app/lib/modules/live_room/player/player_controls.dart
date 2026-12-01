@@ -82,7 +82,7 @@ Widget buildPlayerTopBar(
           ),
         ),
         AppStyle.hGap12,
-        // 移动端音频模式按钮放在「更多」左侧
+        // 音频模式按钮放在「更多」左侧（移动端与桌面端共用）
         buildAudioModeButton(controller),
         PopupMenuButton<int>(
           icon: const Icon(
@@ -360,20 +360,17 @@ Widget buildAudioModeBackdrop(LiveRoomController controller) {
   );
 }
 
-/// 音频模式开关按钮（仅移动端显示）
+/// 音频模式开关按钮（移动端与桌面端顶栏共用，位于「更多」左侧）
 Widget buildAudioModeButton(LiveRoomController controller) {
-  return Visibility(
-    visible: Platform.isAndroid || Platform.isIOS,
-    child: Obx(
-      () => IconButton(
-        tooltip: controller.audioMode.value ? "退出音频模式" : "音频模式",
-        onPressed: () {
-          controller.toggleAudioMode();
-        },
-        icon: Icon(
-          controller.audioMode.value ? Remix.music_2_fill : Remix.music_2_line,
-          color: Colors.white,
-        ),
+  return Obx(
+    () => IconButton(
+      tooltip: controller.audioMode.value ? "退出音频模式" : "音频模式",
+      onPressed: () {
+        controller.toggleAudioMode();
+      },
+      icon: Icon(
+        controller.audioMode.value ? Remix.music_2_fill : Remix.music_2_line,
+        color: Colors.white,
       ),
     ),
   );

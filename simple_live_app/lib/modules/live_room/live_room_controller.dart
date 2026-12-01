@@ -123,6 +123,13 @@ class LiveRoomController extends PlayerController
   /// 保证后台处于音频模式、回前台立即退出（防误派发事件撤销状态后无法恢复）
   Timer? _autoAudioModeMonitor;
 
+  /// 桌面端失焦 / 最小化后进入音频模式的延迟
+  static const Duration kDesktopAudioModeDelay = Duration(seconds: 10);
+
+  /// 进入后台的时刻：延迟与后台监控共用，保证「持续后台满 10 秒」才切音频模式
+  DateTime? _backgroundSince;
+  Timer? _autoAudioModeDelayTimer;
+
   /// 用户在后台手动退出音频模式后暂不自动重新进入，回前台后解除
   bool _suppressAutoAudioMode = false;
 
@@ -1311,7 +1318,7 @@ ${stack ?? "无堆栈"}''');
           _keepPlayingInAudioMode();
         }
       } else {
-        // 桌面端：最小化 / 失焦立即进入音频模式
+        // 桌面端：最小化 / 失焦持续 10 秒后才进入音频模式
         scheduleAutoAudioMode();
       }
       // 挂起弹幕连接与开播时长计时（含「后台暂停」不进音频模式的情况）
@@ -1360,6 +1367,8 @@ ${stack ?? "无堆栈"}''');
   @override
   Future<void> exitAudioMode({bool manual = false}) async {
     await super.exitAudioMode(manual: manual);
+    // 退出后不再执行尚未到期的自动进入定时器
+    _cancelAutoAudioModeDelay();
     if (manual) {
       // 用户在后台手动退出音频模式，监控不再自动重新进入，回前台后解除
       _suppressAutoAudioMode = true;
@@ -1388,12 +1397,12 @@ ${stack ?? "无堆栈"}''');
     });
   }
 
-  /// 桌面端：最小化 / 失焦后立即进入音频模式，并启动后台监控自愈
+  /// 桌面端：最小化 / 失焦持续 10 秒后才进入音频模式，并启动后台监控自愈
   ///
   /// 最小化 / 失焦时系统可能紧接着派发误的 focus / restore 事件，
   /// 单次进入可能被核对逻辑误撤销且没有后续事件补救，
-  /// 因此除立即进入外，再由每秒一次的后台监控兜底：
-  /// 后台保持音频模式（自愈重新进入），回前台立即退出。
+  /// 因此除延迟进入外，再由每秒一次的后台监控兜底：
+  /// 后台持续满 10 秒仍保持音频模式（自愈重新进入），回前台立即退出。
   void scheduleAutoAudioMode() {
     if (Platform.isAndroid || Platform.isIOS) {
       return;
@@ -1404,12 +1413,22 @@ ${stack ?? "无堆栈"}''');
     }
     // 新的后台事件解除「后台手动退出」的抑制
     _suppressAutoAudioMode = false;
+    // 延迟与后台监控共用同一起算时间，避免监控每秒把延迟重新打断
+    _backgroundSince ??= DateTime.now();
     _startAutoAudioModeMonitor();
     if (audioMode.value || audioModeManual) {
       return;
     }
-    Log.d("桌面端最小化/失焦，立即进入音频模式");
-    enterAudioMode();
+    if (_autoAudioModeDelayTimer != null) {
+      return;
+    }
+    Log.d(
+      "桌面端最小化/失焦，${kDesktopAudioModeDelay.inSeconds}秒后进入音频模式",
+    );
+    _autoAudioModeDelayTimer = Timer(kDesktopAudioModeDelay, () {
+      _autoAudioModeDelayTimer = null;
+      _verifyAutoAudioMode();
+    });
   }
 
   void _startAutoAudioModeMonitor() {
@@ -1423,7 +1442,12 @@ ${stack ?? "无堆栈"}''');
     _autoAudioModeMonitor = null;
   }
 
-  /// 每秒核对窗口真实状态：后台自愈保持音频模式，回前台立即退出
+  void _cancelAutoAudioModeDelay() {
+    _autoAudioModeDelayTimer?.cancel();
+    _autoAudioModeDelayTimer = null;
+  }
+
+  /// 每秒核对窗口真实状态：后台满 10 秒保持音频模式，回前台立即退出
   Future<void> _verifyAutoAudioMode() async {
     try {
       var minimized = await windowManager.isMinimized();
@@ -1431,6 +1455,8 @@ ${stack ?? "无堆栈"}''');
       if (!minimized && focused) {
         // 窗口已回到前台：停止监控并退出自动音频模式
         _stopAutoAudioModeMonitor();
+        _cancelAutoAudioModeDelay();
+        _backgroundSince = null;
         _suppressAutoAudioMode = false;
         isBackground = false;
         if (audioMode.value && !audioModeManual) {
@@ -1439,11 +1465,15 @@ ${stack ?? "无堆栈"}''');
         applyRoomActivityState();
         return;
       }
-      // 仍在后台：自愈，确保音频模式与直播间挂起状态有效
+      // 仍在后台：按进入后台的时刻判断是否已满 10 秒
       isBackground = true;
+      _backgroundSince ??= DateTime.now();
       if (!_suppressAutoAudioMode && !audioModeManual && !audioMode.value) {
-        Log.d("桌面端后台监控：重新进入音频模式");
-        await enterAudioMode();
+        final backgroundDuration = DateTime.now().difference(_backgroundSince!);
+        if (backgroundDuration >= kDesktopAudioModeDelay) {
+          Log.d("桌面端后台已满 ${backgroundDuration.inSeconds} 秒，进入音频模式");
+          await enterAudioMode();
+        }
       }
       applyRoomActivityState();
     } catch (e) {
@@ -1461,14 +1491,18 @@ ${stack ?? "无堆栈"}''');
       var minimized = await windowManager.isMinimized();
       var focused = await windowManager.isFocused();
       if (minimized || !focused) {
-        // 仍在后台：交给后台监控保持音频模式（不解除手动退出的抑制）
+        // 仍在后台：交给后台监控在满 10 秒后进入音频模式
+        // （不解除手动退出的抑制，也不重置起算时间）
         isBackground = true;
+        _backgroundSince ??= DateTime.now();
         _startAutoAudioModeMonitor();
         applyRoomActivityState();
         return;
       }
       // 真正回到前台：停止监控并退出自动音频模式
       _stopAutoAudioModeMonitor();
+      _cancelAutoAudioModeDelay();
+      _backgroundSince = null;
       _suppressAutoAudioMode = false;
       isBackground = false;
       if (audioMode.value && !audioModeManual) {
@@ -1571,6 +1605,7 @@ ${stack ?? "无堆栈"}''');
       windowManager.removeListener(this);
     }
     _stopAutoAudioModeMonitor();
+    _cancelAutoAudioModeDelay();
     // 离开直播间时清掉通知栏，避免残留一个无法关闭的音频通知
     stopAudioNotification();
     scrollController.removeListener(scrollListener);

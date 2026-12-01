@@ -759,7 +759,7 @@ mixin PlayerSystemMixin on PlayerMixin, PlayerStateMixin, PlayerDanmakuMixin {
 
   /// 桌面端：窗口最小化或失去焦点后的音频模式调度
   /// 已移至 LiveRoomController.scheduleAutoAudioMode()：
-  /// 立即进入 + 每秒后台监控自愈（误派发事件可能撤销单次进入，需兜底）。
+  /// 持续后台满 10 秒才进入 + 每秒后台监控自愈（误派发事件可能撤销单次进入，需兜底）。
 
   /// 开启后台音频通知（仅 Android）
   Future<void> startAudioNotification() async {
