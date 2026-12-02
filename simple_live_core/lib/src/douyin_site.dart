@@ -596,9 +596,16 @@ class DouyinSite implements LiveSite {
     }
   }
 
-  /// 抖音语音连线（电台）房：FLV/HLS 流只有 256x256 的纯色占位画面，
-  /// 真正的连麦画面由客户端用 RTC 单独合成，拉流里没有视频内容。
+  /// 抖音语音直播 / 语音连线（电台）房：拉流里没有真实视频。
+  /// - 纯语音直播（live_type_audio）：视频轨是纯黑占位；
+  /// - 语音连线房：视频轨是 256x256 纯色占位，连麦画面由客户端 RTC 单独合成。
   bool _isVoiceRoom(Map room) {
+    final audioLive =
+        room["live_type_audio"] == true ||
+        asT<int?>(room["live_type_audio"]) == 1;
+    if (audioLive) {
+      return true;
+    }
     final mode = asT<int?>(room["live_room_mode"]) ?? 0;
     final linker = room["linker_detail"];
     final functionType = linker is Map

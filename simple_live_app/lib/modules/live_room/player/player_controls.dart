@@ -399,7 +399,7 @@ Widget buildVoiceRoomBackdrop(LiveRoomController controller) {
                 ),
                 AppStyle.vGap12,
                 const Text(
-                  "语音连线直播",
+                  "语音直播",
                   style: TextStyle(color: Colors.white, fontSize: 16),
                 ),
                 AppStyle.vGap4,
@@ -412,7 +412,7 @@ Widget buildVoiceRoomBackdrop(LiveRoomController controller) {
                 ),
                 AppStyle.vGap4,
                 const Text(
-                  "主播正在语音连线，画面由抖音客户端合成\n当前直播仅提供声音",
+                  "该直播间仅提供声音，没有可播放的画面",
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.white38, fontSize: 12),
                 ),
