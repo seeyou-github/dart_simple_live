@@ -158,6 +158,21 @@ class DouyinSite implements LiveSite {
     return null;
   }
 
+  /// 安全取抖音图片地址：未开播时主播信息里不一定有 cover/avatar 结构。
+  static String firstUrlFrom(dynamic value) {
+    if (value is Map) {
+      final urls = value["url_list"];
+      if (urls is List && urls.isNotEmpty) {
+        return urls.first.toString();
+      }
+      return "";
+    }
+    if (value is List && value.isNotEmpty) {
+      return value.first.toString();
+    }
+    return value is String ? value : "";
+  }
+
   /// 分类/直播/播放接口只带最小 ttwid；搜索等需要登录态的接口用完整 Cookie。
   Future<Map<String, dynamic>> getRequestHeaders({
     bool includeFullCookie = false,
@@ -584,46 +599,71 @@ class DouyinSite implements LiveSite {
   Future<LiveRoomDetail> _getRoomDetailByWebRidApi(String webRid) async {
     // 读取房间信息
     var data = await _getRoomDataByApi(webRid);
-
-    var roomData = data["data"][0];
-    var userData = data["user"];
-    var roomId = roomData["id_str"].toString();
+    final rooms = data["data"] is List ? data["data"] as List : const [];
+    final userData = data["user"] is Map ? data["user"] as Map : const {};
 
     // 读取用户唯一ID，用于弹幕连接
     // 似乎这个参数不是必须的，先随机生成一个
     //var userUniqueId = await _getUserUniqueId(webRid);
     var userUniqueId = generateRandomNumber(12).toString();
 
-    var owner = roomData["owner"];
-
-    var roomStatus = (asT<int?>(roomData["status"]) ?? 0) == 2;
-
     // 主要是为了获取cookie,用于弹幕websocket连接
     var headers = await getRequestHeaders();
+
+    // 未开播时接口只返回主播信息，data.data 是空数组，房间条目根本不存在。
+    // 这时要返回「未开播」的详情，而不是让 [0] 抛 RangeError。
+    if (rooms.isEmpty) {
+      _logDebug("抖音直播间 $webRid 未开播，接口未返回房间条目");
+      return LiveRoomDetail(
+        roomId: webRid,
+        title: "",
+        cover: "",
+        userName: userData["nickname"]?.toString() ?? "",
+        userAvatar: firstUrlFrom(userData["avatar_thumb"]),
+        online: 0,
+        status: false,
+        url: "https://live.douyin.com/$webRid",
+        introduction: userData["signature"]?.toString() ?? "",
+        notice: "",
+        danmakuData: DouyinDanmakuArgs(
+          webRid: webRid,
+          roomId: userData["id_str"]?.toString() ?? webRid,
+          userId: userUniqueId,
+          cookie: headers["cookie"] ?? "",
+        ),
+        data: const {},
+      );
+    }
+
+    var roomData = rooms.first is Map ? rooms.first as Map : const {};
+    var roomId = roomData["id_str"]?.toString() ?? webRid;
+    var owner = roomData["owner"] is Map ? roomData["owner"] as Map : const {};
+    var roomStatus = (asT<int?>(roomData["status"]) ?? 0) == 2;
+
     return LiveRoomDetail(
       roomId: webRid,
-      title: roomData["title"].toString(),
-      cover: roomStatus ? roomData["cover"]["url_list"][0].toString() : "",
+      title: roomData["title"]?.toString() ?? "",
+      cover: roomStatus ? firstUrlFrom(roomData["cover"]) : "",
       userName: roomStatus
-          ? owner["nickname"].toString()
-          : userData["nickname"].toString(),
+          ? owner["nickname"]?.toString() ?? ""
+          : userData["nickname"]?.toString() ?? "",
       userAvatar: roomStatus
-          ? owner["avatar_thumb"]["url_list"][0].toString()
-          : userData["avatar_thumb"]["url_list"][0].toString(),
+          ? firstUrlFrom(owner["avatar_thumb"])
+          : firstUrlFrom(userData["avatar_thumb"]),
       online: roomStatus
-          ? asT<int?>(roomData["room_view_stats"]["display_value"]) ?? 0
+          ? asT<int?>(roomData["room_view_stats"]?["display_value"]) ?? 0
           : 0,
       status: roomStatus,
       url: "https://live.douyin.com/$webRid",
-      introduction: owner?["signature"]?.toString() ?? "",
+      introduction: owner["signature"]?.toString() ?? "",
       notice: "",
       danmakuData: DouyinDanmakuArgs(
         webRid: webRid,
         roomId: roomId,
         userId: userUniqueId,
-        cookie: headers["cookie"],
+        cookie: headers["cookie"] ?? "",
       ),
-      data: roomStatus ? roomData["stream_url"] : {},
+      data: roomStatus ? roomData["stream_url"] ?? const {} : const {},
     );
   }
 
@@ -632,42 +672,60 @@ class DouyinSite implements LiveSite {
   /// - 返回直播间信息
   Future<LiveRoomDetail> _getRoomDetailByWebRidHtml(String webRid) async {
     var roomData = await _getRoomDataByHtml(webRid);
-    var roomId = roomData["roomStore"]["roomInfo"]["room"]["id_str"].toString();
-    var userUniqueId = roomData["userStore"]["odin"]["user_unique_id"]
-        .toString();
+    final roomStore = roomData["roomStore"] is Map
+        ? roomData["roomStore"] as Map
+        : const {};
+    final roomInfo = roomStore["roomInfo"] is Map
+        ? roomStore["roomInfo"] as Map
+        : const {};
+    final odin = roomData["userStore"] is Map
+        ? (roomData["userStore"] as Map)["odin"]
+        : null;
 
-    var room = roomData["roomStore"]["roomInfo"]["room"];
-    var owner = room["owner"];
-    var anchor = roomData["roomStore"]["roomInfo"]["anchor"];
-    var roomStatus = (asT<int?>(room["status"]) ?? 0) == 2;
+    // 未开播时 roomInfo 里没有 room 字段，只有 anchor / roomId / web_rid。
+    final room = roomInfo["room"] is Map ? roomInfo["room"] as Map : null;
+    final anchor = roomInfo["anchor"] is Map
+        ? roomInfo["anchor"] as Map
+        : const {};
+    final owner = room != null && room["owner"] is Map
+        ? room["owner"] as Map
+        : const {};
+    final roomStatus = room != null && (asT<int?>(room["status"]) ?? 0) == 2;
+
+    var roomId =
+        room?["id_str"]?.toString() ?? anchor["id_str"]?.toString() ?? webRid;
+    var userUniqueId = odin is Map
+        ? odin["user_unique_id"]?.toString() ??
+              generateRandomNumber(12).toString()
+        : generateRandomNumber(12).toString();
 
     // 主要是为了获取cookie,用于弹幕websocket连接
     var headers = await getRequestHeaders();
 
     return LiveRoomDetail(
       roomId: webRid,
-      title: room["title"].toString(),
-      cover: roomStatus ? room["cover"]["url_list"][0].toString() : "",
+      title: room?["title"]?.toString() ?? "",
+      cover: roomStatus ? firstUrlFrom(room["cover"]) : "",
       userName: roomStatus
-          ? owner["nickname"].toString()
-          : anchor["nickname"].toString(),
+          ? owner["nickname"]?.toString() ?? ""
+          : anchor["nickname"]?.toString() ?? "",
       userAvatar: roomStatus
-          ? owner["avatar_thumb"]["url_list"][0].toString()
-          : anchor["avatar_thumb"]["url_list"][0].toString(),
+          ? firstUrlFrom(owner["avatar_thumb"])
+          : firstUrlFrom(anchor["avatar_thumb"]),
       online: roomStatus
-          ? asT<int?>(room["room_view_stats"]["display_value"]) ?? 0
+          ? asT<int?>(room["room_view_stats"]?["display_value"]) ?? 0
           : 0,
       status: roomStatus,
       url: "https://live.douyin.com/$webRid",
-      introduction: owner?["signature"]?.toString() ?? "",
+      introduction: owner["signature"]?.toString() ?? "",
       notice: "",
       danmakuData: DouyinDanmakuArgs(
         webRid: webRid,
         roomId: roomId,
         userId: userUniqueId,
-        cookie: headers["cookie"],
+        cookie: headers["cookie"] ?? "",
       ),
-      data: roomStatus ? room["stream_url"] : {},
+      data: roomStatus ? (room["stream_url"] ?? const {}) : const {},
     );
   }
 
