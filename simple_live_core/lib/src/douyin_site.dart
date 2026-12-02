@@ -593,6 +593,101 @@ class DouyinSite implements LiveSite {
     }
   }
 
+  /// 通过主播 sec_uid 从用户主页接口拿到当前直播间的一次性 room_id。
+  ///
+  /// 电脑端「该直播类型暂未支持」的房间在 web/enter 接口里 data.data 为空，
+  /// 但用户主页接口仍会返回 room_id，可再走移动端 reflow 接口取流。
+  Future<String> _getRoomIdBySecUid(String? secUid) async {
+    if (secUid == null || secUid.isEmpty) {
+      return "";
+    }
+    try {
+      final headers = await getRequestHeaders();
+      headers.remove("Authority");
+      headers["Referer"] = "https://www.douyin.com/user/$secUid";
+      final result = await HttpClient.instance.getJson(
+        "https://www.douyin.com/aweme/v1/web/user/profile/other/",
+        queryParameters: {
+          "device_platform": "webapp",
+          "aid": "6383",
+          "channel": "channel_pc_web",
+          "sec_user_id": secUid,
+          "version_code": "170400",
+          "version_name": "17.4.0",
+          "cookie_enabled": "true",
+          "screen_width": "1980",
+          "screen_height": "1080",
+          "browser_language": "zh-CN",
+          "browser_platform": "Win32",
+          "browser_name": kBrowserName,
+          "browser_version": kBrowserVersion,
+          "browser_online": "true",
+        },
+        header: headers,
+      );
+      if (result is! Map || result["user"] is! Map) {
+        return "";
+      }
+      final user = result["user"] as Map;
+      final roomId =
+          user["room_id"]?.toString() ?? user["room_id_str"]?.toString() ?? "";
+      if (roomId.isEmpty || roomId == "0") {
+        return "";
+      }
+      return roomId;
+    } catch (e) {
+      CoreLog.error(e);
+      return "";
+    }
+  }
+
+  /// 尝试用移动端 reflow 接口补齐电脑端不支持的直播间。
+  /// 只在移动端返回 status=2（直播中）时生效，否则返回 null 让调用方回退未开播详情。
+  Future<LiveRoomDetail?> _tryGetLiveDetailByMobile(
+    String webRid,
+    String? secUid,
+  ) async {
+    final roomId = await _getRoomIdBySecUid(secUid);
+    if (roomId.isEmpty) {
+      return null;
+    }
+    try {
+      final roomData = await _getRoomDataByRoomId(roomId);
+      final rawRoom = roomData["data"] is Map ? roomData["data"]["room"] : null;
+      if (rawRoom is! Map || (asT<int?>(rawRoom["status"]) ?? 0) != 2) {
+        return null;
+      }
+      final owner = rawRoom["owner"] is Map
+          ? rawRoom["owner"] as Map
+          : const {};
+      final actualWebRid = owner["web_rid"]?.toString() ?? webRid;
+      final headers = await getRequestHeaders();
+      _logDebug("抖音直播间 $webRid 通过移动端接口获取到流（roomId=$roomId）");
+      return LiveRoomDetail(
+        roomId: actualWebRid,
+        title: rawRoom["title"]?.toString() ?? "",
+        cover: firstUrlFrom(rawRoom["cover"]),
+        userName: owner["nickname"]?.toString() ?? "",
+        userAvatar: firstUrlFrom(owner["avatar_thumb"]),
+        online: asT<int?>(rawRoom["room_view_stats"]?["display_value"]) ?? 0,
+        status: true,
+        url: "https://live.douyin.com/$actualWebRid",
+        introduction: owner["signature"]?.toString() ?? "",
+        notice: "",
+        danmakuData: DouyinDanmakuArgs(
+          webRid: actualWebRid,
+          roomId: roomId,
+          userId: generateRandomNumber(12).toString(),
+          cookie: headers["cookie"] ?? "",
+        ),
+        data: rawRoom["stream_url"] ?? const {},
+      );
+    } catch (e) {
+      CoreLog.error(e);
+      return null;
+    }
+  }
+
   /// 通过WebRid访问直播间API，从API中获取直播间信息
   /// - [webRid] 直播间RID
   /// - 返回直播间信息
@@ -613,6 +708,15 @@ class DouyinSite implements LiveSite {
     // 未开播时接口只返回主播信息，data.data 是空数组，房间条目根本不存在。
     // 这时要返回「未开播」的详情，而不是让 [0] 抛 RangeError。
     if (rooms.isEmpty) {
+      // 电脑端不支持的直播类型（如语音/玩法直播）也会走到这里：
+      // 先尝试移动端 reflow 接口，能取到正在直播的流就按直播处理。
+      final mobileDetail = await _tryGetLiveDetailByMobile(
+        webRid,
+        userData["sec_uid"]?.toString(),
+      );
+      if (mobileDetail != null) {
+        return mobileDetail;
+      }
       _logDebug("抖音直播间 $webRid 未开播，接口未返回房间条目");
       return LiveRoomDetail(
         roomId: webRid,
@@ -690,6 +794,19 @@ class DouyinSite implements LiveSite {
     final owner = room != null && room["owner"] is Map
         ? room["owner"] as Map
         : const {};
+
+    // 网页端提示「电脑端暂未支持」时同样没有 room 字段，
+    // 用主播 sec_uid 走移动端 reflow 接口兜底。
+    if (room == null) {
+      final mobileDetail = await _tryGetLiveDetailByMobile(
+        webRid,
+        anchor["sec_uid"]?.toString(),
+      );
+      if (mobileDetail != null) {
+        return mobileDetail;
+      }
+    }
+
     final roomStatus = room != null && (asT<int?>(room["status"]) ?? 0) == 2;
 
     var roomId =
