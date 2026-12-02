@@ -360,6 +360,71 @@ Widget buildAudioModeBackdrop(LiveRoomController controller) {
   );
 }
 
+/// 抖音语音连线房占位
+///
+/// 这类房间的 FLV/HLS 视频轨只有 256x256 纯色占位画面（黑/灰），
+/// 真正的连麦画面由抖音客户端用 RTC 单独合成，拉流里拿不到。
+/// 这里不关闭视频解码、也不影响弹幕聊天，只是盖掉无意义的纯色画面。
+Widget buildVoiceRoomBackdrop(LiveRoomController controller) {
+  return Positioned.fill(
+    child: Obx(() {
+      if (!controller.isVoiceRoom.value || controller.audioMode.value) {
+        return const SizedBox.shrink();
+      }
+      final detail = controller.detail.value;
+      final avatar = detail?.userAvatar ?? "";
+      return IgnorePointer(
+        child: Container(
+          color: const Color(0xFF151A24),
+          alignment: Alignment.center,
+          child: Padding(
+            padding: AppStyle.edgeInsetsA24,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircleAvatar(
+                  radius: 36,
+                  backgroundColor: Colors.white12,
+                  backgroundImage: avatar.isNotEmpty ? NetworkImage(avatar) : null,
+                  onBackgroundImageError: avatar.isNotEmpty
+                      ? (_, __) {}
+                      : null,
+                  child: avatar.isEmpty
+                      ? const Icon(
+                          Remix.music_2_line,
+                          color: Colors.white70,
+                          size: 32,
+                        )
+                      : null,
+                ),
+                AppStyle.vGap12,
+                const Text(
+                  "语音连线直播",
+                  style: TextStyle(color: Colors.white, fontSize: 16),
+                ),
+                AppStyle.vGap4,
+                Text(
+                  "${detail?.userName ?? ""}：${detail?.title ?? ""}",
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+                AppStyle.vGap4,
+                const Text(
+                  "主播正在语音连线，画面由抖音客户端合成\n当前直播仅提供声音",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white38, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }),
+  );
+}
+
 /// 音频模式开关按钮（移动端与桌面端顶栏共用，位于「更多」左侧）
 Widget buildAudioModeButton(LiveRoomController controller) {
   return Obx(
@@ -457,6 +522,7 @@ Widget buildFullControls(
       children: [
         Container(),
         buildAudioModeBackdrop(controller),
+        buildVoiceRoomBackdrop(controller),
         buildDanmuView(videoState, controller),
 
         Center(
@@ -797,6 +863,7 @@ Widget buildControls(
     children: [
       Container(),
       buildAudioModeBackdrop(controller),
+      buildVoiceRoomBackdrop(controller),
       buildDanmuView(videoState, controller),
 
       // 中间

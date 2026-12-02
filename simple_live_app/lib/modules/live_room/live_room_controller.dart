@@ -86,6 +86,9 @@ class LiveRoomController extends PlayerController
   var currentQuality = -1;
   var currentQualityInfo = "".obs;
 
+  /// 抖音语音连线房：拉流里只有 256x256 纯色占位画面，没有真实视频
+  var isVoiceRoom = false.obs;
+
   /// 线路数据
   RxList<String> playUrls = RxList<String>();
 
@@ -506,6 +509,9 @@ class LiveRoomController extends PlayerController
       update();
       addSysMsg("正在读取直播间信息");
       detail.value = await site.liveSite.getRoomDetail(roomId: roomId);
+      isVoiceRoom.value =
+          detail.value?.data is Map &&
+          (detail.value!.data as Map)["isVoiceRoom"] == true;
 
       if (site.id == Constant.kDouyin) {
         // 1.6.0之前收藏的WebRid

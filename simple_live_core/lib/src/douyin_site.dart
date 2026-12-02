@@ -562,7 +562,10 @@ class DouyinSite implements LiveSite {
         userId: userUniqueId,
         cookie: headers["cookie"],
       ),
-      data: room["stream_url"],
+      data: _withVoiceRoomFlag(
+        room["stream_url"],
+        isVoiceRoom: _isVoiceRoom(room),
+      ),
     );
   }
 
@@ -591,6 +594,55 @@ class DouyinSite implements LiveSite {
         "网页：$e",
       );
     }
+  }
+
+  /// 抖音语音连线（电台）房：FLV/HLS 流只有 256x256 的纯色占位画面，
+  /// 真正的连麦画面由客户端用 RTC 单独合成，拉流里没有视频内容。
+  bool _isVoiceRoom(Map room) {
+    final mode = asT<int?>(room["live_room_mode"]) ?? 0;
+    final linker = room["linker_detail"];
+    final functionType = linker is Map
+        ? linker["function_type"]?.toString() ?? ""
+        : "";
+    final streamData = room["stream_url"] is Map
+        ? room["stream_url"] as Map
+        : const {};
+    final core = streamData["live_core_sdk_data"] is Map
+        ? streamData["live_core_sdk_data"] as Map
+        : const {};
+    final pullData = core["pull_data"] is Map
+        ? core["pull_data"] as Map
+        : const {};
+    final options = pullData["options"] is Map
+        ? pullData["options"] as Map
+        : const {};
+    final def = options["default_quality"] is Map
+        ? options["default_quality"] as Map
+        : const {};
+    final resolution = def["resolution"]?.toString() ?? "";
+    final extra = streamData["extra"] is Map
+        ? streamData["extra"] as Map
+        : const {};
+    final width = asT<int?>(extra["width"]) ?? 0;
+    final height = asT<int?>(extra["height"]) ?? 0;
+    final tinyVideo =
+        resolution == "256x256" ||
+        (width > 0 && width <= 256 && height > 0 && height <= 256);
+    return (mode == 3 || functionType == "radio") && tinyVideo;
+  }
+
+  /// 给 stream_url 打标记，供播放层识别语音连线房并展示占位画面。
+  Map<String, dynamic> _withVoiceRoomFlag(
+    dynamic streamUrl, {
+    required bool isVoiceRoom,
+  }) {
+    final data = streamUrl is Map
+        ? Map<String, dynamic>.from(streamUrl)
+        : <String, dynamic>{};
+    if (isVoiceRoom) {
+      data["isVoiceRoom"] = true;
+    }
+    return data;
   }
 
   /// 通过主播 sec_uid 从用户主页接口拿到当前直播间的一次性 room_id。
@@ -680,7 +732,10 @@ class DouyinSite implements LiveSite {
           userId: generateRandomNumber(12).toString(),
           cookie: headers["cookie"] ?? "",
         ),
-        data: rawRoom["stream_url"] ?? const {},
+        data: _withVoiceRoomFlag(
+          rawRoom["stream_url"] ?? const {},
+          isVoiceRoom: _isVoiceRoom(rawRoom),
+        ),
       );
     } catch (e) {
       CoreLog.error(e);
@@ -767,7 +822,12 @@ class DouyinSite implements LiveSite {
         userId: userUniqueId,
         cookie: headers["cookie"] ?? "",
       ),
-      data: roomStatus ? roomData["stream_url"] ?? const {} : const {},
+      data: roomStatus
+          ? _withVoiceRoomFlag(
+              roomData["stream_url"] ?? const {},
+              isVoiceRoom: _isVoiceRoom(roomData),
+            )
+          : const {},
     );
   }
 
@@ -842,7 +902,12 @@ class DouyinSite implements LiveSite {
         userId: userUniqueId,
         cookie: headers["cookie"] ?? "",
       ),
-      data: roomStatus ? (room["stream_url"] ?? const {}) : const {},
+      data: roomStatus
+          ? _withVoiceRoomFlag(
+              room["stream_url"] ?? const {},
+              isVoiceRoom: _isVoiceRoom(room),
+            )
+          : const {},
     );
   }
 
